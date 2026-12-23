@@ -72,6 +72,13 @@ dialog form{display:grid;gap:18px}
 .colors{border:0;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.colors legend{margin-bottom:8px}
 .colors label{display:grid;gap:4px;font-size:14px;cursor:pointer}.colors input{position:absolute;opacity:0}.colors i{height:44px;background:var(--c);border-radius:3px}
 .colors :checked+i{outline:3px solid var(--ink);outline-offset:2px}.colors :focus-visible+i{outline-style:double}
+.got{white-space:pre-line;padding:12px 14px;background:var(--field);border-radius:4px}.link{padding:10px 0;text-decoration:underline;text-underline-offset:4px}
+.seg{display:flex;align-items:center;gap:8px;border:0;margin:0;padding:0}.seg legend{float:left;margin-right:12px;padding:0}
+.seg input{position:absolute;opacity:0}.seg span{display:block;padding:9px 18px;border:1px solid var(--rule);border-radius:4px;cursor:pointer}
+.seg :checked+span{background:var(--ink);color:var(--bg);border-color:var(--ink)}.seg :focus-visible+span{outline:2px solid;outline-offset:2px}
+dialog #imp-src{max-height:30vh;overflow:auto}
+.imp{padding:12px 0;border-bottom:1px solid var(--rule)}.imp .row{flex-wrap:nowrap}.imp p{margin-top:8px;font-size:14px;color:var(--dim);white-space:pre-line}.imp small{color:var(--warn)}
+.imp.off>:not(.row){opacity:.4}.imp input[type=checkbox]{flex:none;width:22px;height:22px;min-height:0;accent-color:var(--ink)}.imp select{flex:0 0 92px;width:auto;padding-inline:8px}
 .controls{display:grid;gap:14px}.controls label{display:grid;grid-template-columns:90px 1fr;align-items:center}.controls [type=range]{height:44px;accent-color:var(--ink)}
 .bin{border-bottom:1px solid var(--rule);padding-bottom:8px}
 #toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;width:max-content;max-width:calc(100% - 32px);padding:10px 18px;background:var(--ink);color:var(--bg);border-radius:4px;z-index:9;font-size:15px}

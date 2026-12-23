@@ -31,10 +31,36 @@ public class YeobaekPlugin extends Plugin {
     private static final String DRIVE_FILE = "https://www.googleapis.com/auth/drive.file";
     private ActivityResultLauncher<IntentSenderRequest> consent;
     private PluginCall waiting;
+    private String shared;
 
     @Override
     public void load() {
         consent = getBridge().registerForActivityResult(new ActivityResultContracts.StartIntentSenderForResult(), this::onConsent);
+        keepShared(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (keepShared(intent)) getBridge().getWebView().evaluateJavascript("window.yeobaekShared && window.yeobaekShared()", null);
+    }
+
+    private boolean keepShared(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
+        // 최근 앱에서 다시 열 때 같은 글이 또 들어오지 않게 한다
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text == null || text.length() == 0) return false;
+        shared = text.toString();
+        return true;
+    }
+
+    @PluginMethod
+    public void takeShared(PluginCall call) {
+        JSObject out = new JSObject();
+        out.put("text", shared);
+        shared = null;
+        call.resolve(out);
     }
 
     @PluginMethod
@@ -128,7 +154,7 @@ public class YeobaekPlugin extends Plugin {
     @PluginMethod
     public void openUrl(PluginCall call) {
         String url = call.getString("url", "");
-        if (!url.startsWith("https://github.com/")) {
+        if (!url.startsWith("https://github.com/") && !url.startsWith("https://docs.google.com/document/")) {
             call.reject("열 수 없는 주소입니다.");
             return;
         }

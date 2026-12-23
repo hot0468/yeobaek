@@ -1,6 +1,7 @@
 import * as S from './store.js';
 import * as D from './drive.js';
 import * as N from './native.js';
+import { toCards, toChapters, looksLikeSettings } from './importer.js';
 import { sentenceAt, paragraphAt, trim, moveMemos } from './text.js';
 
 const PREVIEW = /claude/i.test(location.hostname) || self !== top;
@@ -111,7 +112,7 @@ function home() {
   app.replaceChildren(h('main', { className: 'page' },
     h('header', { className: 'top' }, h('h1', {}, '여백'), chip()),
     find, out,
-    h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'), btn('환경', envSheet), btn('휴지통', trashSheet))));
+    h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'), btn('받은함', inboxSheet), btn('환경', envSheet), btn('휴지통', trashSheet))));
 }
 function results(q) {
   const hit = [], l = q.toLowerCase();
@@ -170,7 +171,101 @@ function story(id, tab) {
     tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
       const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
       go('c-' + c.id);
-    }, 'main'))));
+    }, 'main'), btn('붙여넣어 가져오기', () => importSheet(id, 'chapter'))),
+    tab === 'k' && h('div', { className: 'row foot' }, btn('붙여넣어 가져오기', () => importSheet(id, 'card'), 'main'))));
+}
+/* ChatGPT 같은 곳에서 정리한 내용을 나눠 담는다 */
+function importSheet(storyId, type, given = '', after) {
+  let items = [], picked = false;
+  const src = h('textarea', { id: 'imp-src', rows: 6, value: given, placeholder: '정리한 내용을 여기에 붙여 넣으세요', 'aria-label': '가져올 내용', oninput: read });
+  const out = h('div', { className: 'imports' }), done = h('div', { className: 'row foot' });
+  const tabs = h('fieldset', { className: 'seg' }, h('legend', {}, '넣을 곳'), [['card', '설정'], ['chapter', '글']].map(([v, t]) =>
+    h('label', {}, h('input', { type: 'radio', name: 'imp', value: v, checked: v === type, onchange: () => { type = v; picked = true; read(); } }), h('span', {}, t))));
+  const same = it => type === 'card' && S.list('card', storyId).find(c => c.kind === it.kind && c.title.trim() && c.title.trim() === it.title.trim());
+  function read() {
+    if (!picked && given && src.value) { type = looksLikeSettings(src.value) ? 'card' : 'chapter'; tabs.querySelector(`[value=${type}]`).checked = true; }
+    items = src.value.trim() ? (type === 'card' ? toCards : toChapters)(src.value).map(x => ({ ...x, on: true })) : [];
+    out.replaceChildren(...items.map(row));
+    total();
+  }
+  function row(it, i) {
+    const note = h('small', {});
+    const mark = () => { note.textContent = same(it) ? '같은 이름의 카드가 있어 그 뒤에 덧붙입니다' : ''; };
+    const el = h('div', { className: 'imp' },
+      h('div', { className: 'row' },
+        h('input', { type: 'checkbox', checked: true, id: 'imp-on-' + i, 'aria-label': (it.title || '제목 없음') + ' 가져오기', onchange: e => { it.on = e.target.checked; el.classList.toggle('off', !it.on); total(); } }),
+        h('input', { value: it.title, id: 'imp-t-' + i, placeholder: type === 'card' ? '이름' : '제목', 'aria-label': '제목', oninput: e => { it.title = e.target.value; mark(); } }),
+        type === 'card' && h('select', { id: 'imp-k-' + i, 'aria-label': '종류', onchange: e => { it.kind = e.target.value; mark(); } }, Object.keys(KINDS).map(k => h('option', { value: k, selected: k === it.kind }, k)))),
+      h('p', {}, it.text.length > 140 ? it.text.slice(0, 140) + '…' : it.text || '내용 없음'), note);
+    mark();
+    return el;
+  }
+  function total() {
+    const n = items.filter(x => x.on).length;
+    done.replaceChildren(btn(n ? `${type === 'card' ? '설정' : '글'} ${n}개 넣기` : '넣기', put, 'main', { disabled: !n }));
+  }
+  function put() {
+    const undo = [];
+    let order = (S.list(type, storyId).at(-1)?.order || 0) + 1;
+    for (const it of items.filter(x => x.on)) {
+      const old = same(it);
+      if (old) { undo.push(old); S.put({ ...old, text: (old.text.trimEnd() + '\n\n' + it.text).trim() }); continue; }
+      const doc = { id: S.uid(), type, storyId, title: it.title.trim(), text: it.text, created: Date.now(), order: order++, ...(type === 'card' ? { kind: it.kind } : { memos: [] }) };
+      S.put(doc);
+      undo.push({ ...doc, deleted: true });
+    }
+    d.close(); soon(); after?.();
+    const to = (type === 'card' ? 'k-' : 's-') + storyId;
+    location.hash.slice(1) === to ? route() : go(to);
+    toast(`${type === 'card' ? '설정' : '글'} ${undo.length}개를 넣었습니다.`, '되돌리기', () => { undo.forEach(x => S.put(x)); soon(); route(); });
+  }
+  const d = sheet('붙여넣어 가져오기', h('div', { className: 'stack' }, src, tabs, out, done));
+  read();
+  if (!given) src.focus();
+}
+// 다른 앱의 [공유]로 받은 글: 어느 작품에 넣을지 고른다
+function sharedSheet(text, after) {
+  const stories = S.list('story').sort((a, b) => (b.title && text.includes(b.title) ? 1 : 0) - (a.title && text.includes(a.title) ? 1 : 0));
+  const d = sheet('어느 작품에 넣을까요?', h('div', { className: 'stack' },
+    stories.map(s => btn(s.title || '제목 없음', () => { d.close(); importSheet(s.id, 'chapter', text, after); })),
+    btn('새 작품', () => {
+      const s = S.put({ id: S.uid(), type: 'story', title: '', color: Object.keys(COLORS)[S.list('story').length % 8], created: Date.now(), touched: Date.now() });
+      d.close(); importSheet(s.id, 'chapter', text, after);
+    }, 'main')));
+}
+/* 받은함: ChatGPT가 구글 문서에 써넣은 내용을 확인하고 담는다 */
+const takeInbox = () => {
+  const { text } = D.inbox();
+  sharedSheet(text, () => D.clearInbox(text).then(ok => ok || toast('받은함에 새 내용이 더 있어 비우지 않았습니다.'), () => toast('받은함을 비우지 못했습니다. 문서에서 직접 지워 주세요.')));
+};
+D.onInbox(() => { if (!document.querySelector('dialog')) toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet); });
+async function inboxSheet() {
+  if (PREVIEW || D.state().status === 'off') return toast('구글드라이브를 먼저 연결해 주세요.');
+  editor?.flush();
+  const body = h('div', { className: 'stack' }, h('p', { className: 'hint' }, '확인하는 중입니다.'));
+  sheet('받은함', body);
+  await D.settle();
+  const b = D.inbox(), bad = D.state().status !== 'ready';
+  if (bad) return body.replaceChildren(h('p', { className: 'hint' }, '드라이브에 연결하지 못했습니다. 연결 상태를 확인하고 다시 열어 주세요.'));
+  if (!b) return body.replaceChildren(h('p', {}, `구글드라이브에 '${D.INBOX}' 문서를 만듭니다. ChatGPT가 이 문서에 써넣은 내용을 여기로 가져올 수 있습니다.`),
+    btn('받은함 만들기', async e => {
+      e.target.disabled = true;
+      try { await D.makeInbox(); body.closest('dialog')?.close(); inboxSheet(); } catch { e.target.disabled = false; toast('받은함을 만들지 못했습니다. 다시 시도해 주세요.'); }
+    }, 'main'));
+  const url = `https://docs.google.com/document/d/${b.id}/edit`;
+  const ask = `방금 정리한 내용을 내 구글드라이브의 '${D.INBOX}' 문서 맨 끝에 덧붙여 줘. 문서에 원래 있던 내용은 지우지 마. 등장인물, 장소, 세계관, 줄거리를 제목으로 나누고, 인물과 장소는 이름마다 소제목을 달아 줘.`;
+  body.replaceChildren(...[
+    b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
+    b.text && btn('가져오기', () => { body.closest('dialog').close(); takeInbox(); }, 'main'),
+    h('h3', {}, 'ChatGPT에 이렇게 부탁하세요'), h('p', {}, ask), btn('문장 복사', () => copy(ask)),
+    h('a', { href: url, target: '_blank', rel: 'noopener', className: 'link', onclick: e => { if (N.kind === 'android') { e.preventDefault(); N.openUrl(url); } } }, '받은함 문서 열기')].filter(Boolean));
+}
+async function takeShared() {
+  const text = await N.takeShared();
+  if (!text) return;
+  editor?.flush();
+  document.querySelectorAll('dialog').forEach(x => x.close());
+  sharedSheet(text);
 }
 function drop(doc, to) {
   S.put({ ...doc, deleted: true });
@@ -539,6 +634,8 @@ if (N.isApp) {
   // PC 앱을 닫을 때 마지막 글까지 드라이브에 올리고 끝낸다
   N.onClosing(async () => { editor?.flush(); await D.settle(); });
   if (N.kind === 'android') { setTimeout(update, 5000); setInterval(update, 6 * 36e5); }
+  takeShared();
+  self.yeobaekShared = takeShared;
   // 안드로이드 뒤로 가기: 열린 창 → 앞 화면 → 앱 내리기
   self.yeobaekBack = () => {
     const d = [...document.querySelectorAll('dialog')].pop();

@@ -35,6 +35,9 @@ export async function request(url, opt = {}) {
 }
 
 export const saveText = (name, text) => and('saveText', { name, text });
+// 다른 앱에서 공유로 보낸 글을 한 번만 꺼낸다
+export const takeShared = async () => cap ? (await and('takeShared').catch(() => ({}))).text || '' : '';
+export const openUrl = url => and('openUrl', { url });
 export const theme = mode => cap?.nativePromise('SystemBars', 'setStyle', { style: { light: 'LIGHT', dark: 'DARK' }[mode] || 'DEFAULT' }).catch(() => {});
 
 export const newer = (a, b) => {

@@ -138,6 +138,49 @@ async function pool(items, fn) {
   await Promise.all([1, 2, 3, 4].map(async () => { while (q.length) await fn(q.shift()); }));
 }
 
+let folderId = null;
+const makeFolder = async () => folderId = (await json(API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder', properties: { app: 'yeobaek' } }) })).id;
+
+/* 받은함: ChatGPT 같은 다른 앱이 글을 써넣는 구글 문서. 앱이 만든 문서라 drive.file 권한으로 읽을 수 있다 */
+export const INBOX = '여백 받은함';
+const GUIDE = '[여백 받은함] 이 줄은 그대로 두고 아래에 내용을 넣어 주세요.';
+let box = null, inboxListener = () => {};
+export const onInbox = f => (inboxListener = f);
+export const inbox = () => box;
+async function readInbox(id) {
+  const md = await (await call(`${API}/${id}/export?mimeType=${encodeURIComponent('text/markdown')}`)).text();
+  return md.replace(/^\uFEFF/, '').replace(/\\([\\`*_{}[\]()#+\-.!>~|=&<])/g, '$1').split('\n').filter(l => !l.includes('[여백 받은함]')).join('\n').trim();
+}
+async function peekInbox(f) {
+  if (!f) { box = null; return; }
+  if (box?.id === f.id && box.time === f.modifiedTime) return;
+  try {
+    const text = await readInbox(f.id);
+    const fresh = text && text !== box?.text;
+    box = { id: f.id, time: f.modifiedTime, text };
+    if (fresh) inboxListener(box);
+  } catch (e) { if (e.code === 401) throw e; }   // 받은함을 못 읽어도 글 저장은 계속한다
+}
+async function writeInbox(id, meta) {
+  const b = 'yb' + S.uid();
+  return json(`${UP}${id ? '/' + id : ''}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b },
+    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${GUIDE}\n\r\n--${b}--` });
+}
+export async function makeInbox() {
+  await settle();
+  if (box) return box;
+  const f = await writeInbox(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox' } });
+  return box = { id: f.id, time: f.modifiedTime, text: '' };
+}
+// 가져온 뒤 비운다. 그사이 내용이 바뀌었으면 비우지 않는다(지운 내용은 문서의 버전 기록에 남는다)
+export async function clearInbox(taken) {
+  if (!box || await readInbox(box.id) !== taken) return false;
+  const f = await writeInbox(box.id, { name: INBOX });
+  box = { id: box.id, time: f.modifiedTime, text: '' };
+  return true;
+}
+
 let busy = false, again = false, copies = [];
 export const takeCopies = () => copies.splice(0);
 export async function sync() {
@@ -154,6 +197,8 @@ export async function sync() {
     }
     const files = await listFiles();
     let folder = files.find(f => f.mimeType.endsWith('.folder'))?.id;
+    folderId = folder;
+    await peekInbox(files.find(f => f.properties?.role === 'inbox'));
     const byDoc = new Map();
     for (const f of files) {
       const id = f.properties?.docId, o = byDoc.get(id);
@@ -190,8 +235,7 @@ export async function sync() {
     });
     const fresh = S.all().filter(r => !byDoc.has(r.id) && (S.dirty(r) || r.fileId));
     if (fresh.length && !folder) {
-      folder = (await json(API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder', properties: { app: 'yeobaek' } }) })).id;
+      folder = await makeFolder();
     }
     await pool(fresh, r => push(r.id));
     ls.set('last', Date.now());
