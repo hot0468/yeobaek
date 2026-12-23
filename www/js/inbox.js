@@ -15,12 +15,22 @@ export const titleOf = s => s.title || '제목 없음';
 export const GUIDE = [
   '이 안내 줄들은 지우지 말고, 맨 아래에 이어서 쓰세요. 여백 앱이 읽고 작품에 자동으로 넣은 뒤 비웁니다.',
   '맨 앞에 "# 작품: 작품 제목"을 쓰고, 아래 제목 가운데 맞는 것을 골라 그 밑에 내용을 씁니다. 제목은 "원고" 문서에 적힌 그대로 써야 합니다.',
-  '"## 글: 제목"은 새 글을 넣거나 같은 제목의 글 전체를 바꿉니다. 바꿀 때는 줄이거나 생략하지 말고 전문을 씁니다.',
+  '"## 글: 제목"은 새 글을 넣거나 같은 제목의 글 전체를 바꿉니다. 바꿀 때는 줄이거나 생략하지 말고 전문을 씁니다. 본문 첫 줄에 제목을 다시 쓰지 않습니다.',
+  '고치기 전 글은 앱이 따로 남기므로 "수정 전", "백업" 같은 사본 글을 만들지 않습니다.',
   '"## 이어쓰기: 글 제목"은 그 글 끝에 붙입니다.',
   '"## 부분수정: 글 제목"은 아래에 "### 원문"과 "### 수정"을 짝지어 여러 번 쓸 수 있습니다. 원문은 글에 있는 그대로 옮깁니다.',
   '"## 메모: 글 제목"은 아래에 "### 원문"과 "### 메모"를 짝지어 씁니다. 본문은 바뀌지 않고 그 문장에 메모가 붙습니다.',
   '"## 인물: 이름", "## 장소: 이름", "## 세계관: 이름", "## 줄거리: 이름", "## 기타: 이름"은 설정 카드를 만들거나 같은 이름의 카드를 바꿉니다.'
 ];
+
+// 본문 첫 줄에 제목을 한 번 더 적어 보낸 경우 그 줄을 뺀다. "096. 넥타이"를 "넥타이"로만 적어도 같은 제목으로 본다
+const bare = t => norm(t).replace(/^[#*\s]+|[*]+$/g, '').replace(/[.,:：()[\]\-–—]/g, '');
+export function withoutTitle(title, body) {
+  const m = body.match(/^\s*([^\n]+)(?:\n|$)/);
+  if (!m || !title) return body;
+  const line = bare(m[1]), full = bare(title), rest = body.slice(m[0].length).trimStart();
+  return rest && line && (line === full || line === full.replace(/^\d+(?:화|장|편)?/, '') || line.replace(/^\d+(?:화|장|편)?/, '') === full) ? rest : body;
+}
 
 export function parse(raw) {
   const out = [{ type: null, level: 0, lines: [] }];
@@ -97,13 +107,13 @@ export function apply(raw, now = Date.now()) {
     if (!story) continue;
     if (!b.type || b.type === '작품') {
       if (looksLikeSettings(b.body)) toCards(b.body).forEach(c => card(c.kind, c.title, c.text, true));
-      else if (b.type || parse(raw).length === 1) toChapters(b.body).forEach(c => add(c.title, c.text));
+      else if (b.type || parse(raw).length === 1) toChapters(b.body).forEach(c => add(c.title, withoutTitle(c.title, c.text)));
       continue;                                                       // 형식 앞의 인사말은 넣지 않는다
     }
     if (KINDS.includes(b.type)) { const t = clean(b.body); if (t) card(b.type, b.name, t); continue; }
     const c = chapter(b.name);
     if (b.type === '글' || b.type === '이어쓰기') {
-      const t = cleanText(b.body);
+      const t = withoutTitle(b.name, cleanText(b.body));
       if (!t) continue;
       if (!c) add(b.name, t);
       else if (b.type === '이어쓰기') { if (!c.text.trimEnd().endsWith(t)) change(c, c.text.trimEnd() + '\n\n' + t, '이어 씀'); }

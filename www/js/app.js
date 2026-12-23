@@ -181,7 +181,7 @@ function story(id, tab) {
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
       h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => {
-        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }), btn('붙여넣어 가져오기', () => { m.close(); importSheet(id, 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }), ch.length > 1 && btn('제목순으로 정렬', () => { m.close(); sortByTitle(id); }), btn('붙여넣어 가져오기', () => { m.close(); importSheet(id, 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
       })),
       h('h1', {}, s.title || '제목 없음'),
       h('p', {}, `${ch.length}편, ${num(ch.reduce((a, c) => a + count(c.text), 0))}자`)),
@@ -270,10 +270,10 @@ const takeInbox = () => {
 };
 const auto = () => D.ls.get('auto') !== false;
 D.onInbox(() => auto() ? soonInbox() : document.querySelector('dialog') || toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet));
-/* 자동으로 넣기: AI가 다 쓸 때까지 기다렸다가(20초 동안 안 바뀌면) 넣는다. 한창 쓰는 중이면 손을 멈출 때까지 미룬다 */
+/* 자동으로 넣기: AI가 다 쓸 때까지 기다렸다가(10초 동안 안 바뀌면) 넣는다. 한창 쓰는 중이면 손을 멈출 때까지 미룬다 */
 let inTimer, typed = 0;
 document.addEventListener('input', () => (typed = Date.now()), true);
-function soonInbox() { clearTimeout(inTimer); inTimer = setTimeout(autoInbox, 20000); }
+function soonInbox() { clearTimeout(inTimer); inTimer = setTimeout(autoInbox, 10000); }
 async function autoInbox() {
   const before = D.inbox();
   if (!before?.text || !auto()) return;
@@ -315,7 +315,7 @@ async function inboxSheet() {
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
     h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'auto', checked: auto(), onchange: e => { D.ls.set('auto', e.target.checked); if (e.target.checked && b.text) soonInbox(); } }), '들어온 내용을 자동으로 넣기'),
-    b.text && auto() && h('p', { className: 'hint' }, '20초쯤 뒤 자동으로 넣습니다. 바로 넣으려면 아래를 누르세요.'),
+    b.text && auto() && h('p', { className: 'hint' }, '10초쯤 뒤 자동으로 넣습니다. 바로 넣으려면 아래를 누르세요.'),
     b.text && btn('가져오기', () => { body.closest('dialog').close(); takeInbox(); }, 'main'),
     log.length && h('h3', {}, '최근에 넣은 내용'), log.length && h('ul', { className: 'log' }, log.slice(0, 8).map(x => h('li', {}, `${x.t}, ${new Date(x.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`))),
     log.length && h('p', { className: 'hint' }, '고치기 전 글은 그 글의 ⋯에서 이전 글 보기로 되돌릴 수 있습니다.'),
@@ -345,6 +345,13 @@ function reorder(ol, id) {
   if (order === a || order === b) ids.forEach((x, n) => S.put({ ...S.get(x), order: n + 1 }, 'local', true));
   else if (order !== S.get(id).order) S.put({ ...S.get(id), order }, 'local', true);
   soon();
+}
+function sortByTitle(storyId) {
+  const was = S.list('chapter', storyId), now = [...was].sort((a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true }));
+  if (now.every((c, i) => c.id === was[i].id)) return toast('이미 제목순입니다.');
+  const set = list => { list.forEach(([id, order]) => { const c = S.get(id); if (c.order !== order) S.put({ ...c, order }, 'local', true); }); soon(); route(); };
+  set(now.map((c, i) => [c.id, i + 1]));
+  toast('제목순으로 정렬했습니다.', '되돌리기', () => set(was.map(c => [c.id, c.order])));
 }
 function grip(c) {
   const name = c.title || '제목 없음', g = ibtn('drag', '끌어서 순서 바꾸기', null, 'grip');
@@ -719,8 +726,22 @@ function write(id) {
   document.fonts?.ready.then(place);
   if (!text && !title.value) title.focus();
 
+  /* 마지막에 보던 자리와 커서를 기기마다 기억한다 */
+  const doc = document.documentElement, spot = (D.ls.get('spots') || {})[id];
+  let spotTimer, moved = false;
+  const keepSpot = () => {
+    if (left) return;
+    const all = Object.entries({ ...D.ls.get('spots'), [id]: { y: Math.round(scrollY), h: doc.scrollHeight, c: ta.selectionStart, t: Date.now() } });
+    D.ls.set('spots', Object.fromEntries(all.sort((a, b) => b[1].t - a[1].t).slice(0, 200)));
+  };
+  const onScroll = () => { clearTimeout(spotTimer); spotTimer = setTimeout(keepSpot, 400); };
+  const goSpot = () => { if (spot && !moved) scrollTo(0, Math.round(spot.y * doc.scrollHeight / spot.h)); };
+  ['wheel', 'touchstart', 'keydown', 'pointerdown'].forEach(t => addEventListener(t, () => (moved = true), { once: true, passive: true }));
+  if (spot) { ta.setSelectionRange(spot.c, spot.c); goSpot(); document.fonts?.ready.then(() => left || goSpot()); }
+  addEventListener('scroll', onScroll, { passive: true });
+
   editor = {
-    id, flush, closeFind,
+    id, keepSpot, flush, closeFind,
     remote() {
       const d = S.get(id);
       if (!d || d.deleted) { pending = false; return go('s-' + c.storyId); }
@@ -734,7 +755,8 @@ function write(id) {
     },
     close() {
       memos.some(m => !m.text.trim()) && (memos = memos.filter(m => m.text.trim()), pending = true);
-      flush(); left = true; ro.disconnect();
+      flush(); clearTimeout(spotTimer); keepSpot(); left = true; ro.disconnect();
+      removeEventListener('scroll', onScroll);
       document.removeEventListener('selectionchange', onSel);
       document.removeEventListener('keydown', onKey);
       vv?.removeEventListener('resize', lift); vv?.removeEventListener('scroll', lift);
@@ -839,8 +861,8 @@ function route() {
   document.querySelectorAll('dialog').forEach(d => d.close());
   const [, k, id] = location.hash.match(/^#([sck])-(\w+)$/) || [];
   if (k !== 'c' && !PREVIEW && D.renew()) return;
-  k === 'c' ? write(id) : k ? story(id, k) : home();
   scrollTo(0, 0);
+  k === 'c' ? write(id) : k ? story(id, k) : home();
 }
 S.onChange((ids, from) => {
   if (from !== 'drive' && from !== 'tab' && from !== 'inbox') return;
@@ -872,6 +894,7 @@ const login = PREVIEW ? null : D.finishLogin();
 const kept = await S.load();
 S.onFail(() => toast('이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 본문을 복사해 두세요.'));
 if (!S.all().length) seed();
+history.scrollRestoration = 'manual';
 addEventListener('hashchange', route);
 route();
 if (!kept) toast('이 브라우저에서는 글이 저장되지 않습니다. 사생활 보호 모드인지 확인해 주세요.');
@@ -879,15 +902,15 @@ if (login && login !== 'ok' && !/interaction_required|login_required|consent_req
 if (!PREVIEW) {
   D.start();
   navigator.storage?.persist?.().catch(() => {});
-  setInterval(() => document.hidden || D.sync(), 60000);
+  setInterval(() => document.hidden || D.sync(), 20000);
   addEventListener('online', () => D.sync());
   if (!N.isApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { editor?.flush(); PREVIEW || D.sync(); }
+  if (document.hidden) { editor?.flush(); editor?.keepSpot(); PREVIEW || D.sync(); }
   else if (!PREVIEW && !(!editor && !document.querySelector('dialog') && D.renew())) D.sync();
 });
-addEventListener('pagehide', () => editor?.flush());
+addEventListener('pagehide', () => { editor?.flush(); editor?.keepSpot(); });
 if (N.isApp) {
   N.onUpdateReady(offer);
   // PC 앱을 닫을 때 마지막 글까지 드라이브에 올리고 끝낸다

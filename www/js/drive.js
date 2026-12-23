@@ -181,7 +181,7 @@ async function peekInbox(f) {
     const fresh = text && text !== box?.text;
     box = { id: f.id, time: f.modifiedTime, text };
     // 예전 안내 문구를 새 형식으로 바꾼다
-    if (!text && f.properties.guide !== '2') box.time = (await writeDoc(f.id, { name: INBOX, properties: { guide: '2' } }, TOP)).modifiedTime;
+    if (!text && f.properties.guide !== '3') box.time = (await writeDoc(f.id, { name: INBOX, properties: { guide: '3' } }, TOP)).modifiedTime;
     if (fresh) inboxListener(box);
   } catch (e) { if (e.code === 401) throw e; }   // 받은함을 못 읽어도 글 저장은 계속한다
 }
@@ -193,13 +193,13 @@ async function writeDoc(id, meta, text) {
 export async function makeInbox() {
   await settle();
   if (box) return box;
-  const f = await writeDoc(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox', guide: '2' } }, TOP);
+  const f = await writeDoc(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox', guide: '3' } }, TOP);
   return box = { id: f.id, time: f.modifiedTime, text: '' };
 }
 // 가져온 뒤 비운다. 그사이 내용이 바뀌었으면 비우지 않는다(지운 내용은 문서의 버전 기록에 남는다)
 export async function clearInbox(taken) {
   if (!box || await readInbox(box.id) !== taken) return false;
-  const f = await writeDoc(box.id, { name: INBOX, properties: { guide: '2' } }, TOP);
+  const f = await writeDoc(box.id, { name: INBOX, properties: { guide: '3' } }, TOP);
   box = { id: box.id, time: f.modifiedTime, text: '' };
   return true;
 }
