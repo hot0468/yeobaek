@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, net, shell, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, safeStorage, nativeTheme } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const { pathToFileURL } = require('node:url');
 const crypto = require('node:crypto');
@@ -105,6 +105,11 @@ handle('request', async ({ url, method, headers, body }) => {
   }
 });
 
+// 창 위쪽 막대와 켤 때 바탕색도 앱의 밝기를 따른다
+const modeFile = () => path.join(app.getPath('userData'), 'theme.txt');
+const setMode = m => { nativeTheme.themeSource = { light: 'light', dark: 'dark' }[m] || 'system'; win?.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#17181a' : '#ffffff'); };
+handle('theme', m => { setMode(m); fs.writeFile(modeFile(), String(m), () => {}); });
+
 /* 업데이트: GitHub Releases에서 받아 두고, 다시 시작하거나 끌 때 설치한다 */
 let ready = null;
 autoUpdater.on('update-downloaded', i => { ready = i.version; win?.webContents.send('update-ready', i.version); });
@@ -132,7 +137,7 @@ function open() {
   const file = path.join(app.getPath('userData'), 'window.json');
   let size = { width: 1180, height: 800 };
   try { size = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
-  win = new BrowserWindow({ ...size, minWidth: 380, minHeight: 480, title: '여백', autoHideMenuBar: true, backgroundColor: '#ffffff',
+  win = new BrowserWindow({ ...size, minWidth: 380, minHeight: 480, title: '여백', autoHideMenuBar: true, backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181a' : '#ffffff',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false } });
   win.webContents.setWindowOpenHandler(({ url }) => { if (url.startsWith('https://')) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(ORIGIN + '/')) e.preventDefault(); });
@@ -155,6 +160,7 @@ app.whenReady().then(() => {
     if (u.host !== 'yeobaek' || !f.startsWith(WWW + path.sep)) return new Response('', { status: 404 });
     return net.fetch(pathToFileURL(f).toString());
   });
+  try { setMode(fs.readFileSync(modeFile(), 'utf8')); } catch {}
   open();
   setTimeout(poll, 4000);
   setInterval(poll, 4 * 36e5);

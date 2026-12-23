@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer: r } = require('electron');
 contextBridge.exposeInMainWorld('yeobaekDesktop', {
   login: ask => r.invoke('login', ask),
+  theme: mode => r.invoke('theme', mode),
   logout: () => r.invoke('logout'),
   request: o => r.invoke('request', o),
   checkUpdate: () => r.invoke('checkUpdate'),

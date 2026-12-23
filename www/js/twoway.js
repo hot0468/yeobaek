@@ -5,14 +5,16 @@ import { snapshot } from './versions.js';
 import { diff, moveRange, moveMemos } from './text.js';
 import { HEAD, KINDS, CUT, hash, apply, titleOf } from './inbox.js';
 
-const key = l => l.normalize('NFC').replace(/[\s\u200b\ufeff]+/g, ' ').trim();
+const guard = t => t.split('\n').map(l => HEAD.test(l) ? '\\' + l.trimStart() : l).join('\n');
+const open = l => l.replace(/^\s*\\(?=#)/, '');
+const key = l => open(l).normalize('NFC').replace(/[\s\u200b\ufeff]+/g, ' ').trim();
 // 빈 줄은 견주지 않되, 줄마다 앞에 빈 줄이 몇 개였는지와 자리를 기억한다
 function lines(text) {
   const out = [];
   let pos = 0, gap = 0;
   for (const raw of text.split('\n')) {
     const k = key(raw);
-    if (k) { out.push({ k, raw: raw.replace(/\s+$/, ''), gap, a: pos, b: pos + raw.length }); gap = 0; } else gap++;
+    if (k) { out.push({ k, raw: open(raw).replace(/\s+$/, ''), gap, a: pos, b: pos + raw.length }); gap = 0; } else gap++;
     pos += raw.length + 1;
   }
   return out;
@@ -101,7 +103,7 @@ const items = s => [s, ...KINDS.flatMap(k => S.list('card', s.id).filter(c => c.
 
 export function manuscript(s) {
   const text = [`[여백 원고] "${titleOf(s)}"의 글과 설정입니다. 여기서 문장을 바로 고치면 여백 앱에도 반영됩니다. #으로 시작하는 제목 줄은 지우거나 바꾸지 말고, 새 글과 새 작품은 "여백 받은함" 문서에 적어 주세요.`,
-    ...items(s).map(d => d.type === 'story' ? `# 작품: ${nameOf(d)}` : `## ${headOf(d).replace(':', ': ')}\n${d.text}`)].join('\n\n');
+    ...items(s).map(d => d.type === 'story' ? `# 작품: ${nameOf(d)}` : `## ${headOf(d).replace(':', ': ')}\n${guard(d.text)}`)].join('\n\n');
   // 글 안에 제목 줄처럼 생긴 줄이 있으면 나눌 수 없으니 읽기용으로만 쓴다
   const parts = sections(text), all = items(s), safe = parts.length === all.length && parts.every((p, i) => p.head === headOf(all[i]));
   return { text, hash: hash(text), sum: sum(text), safe };
@@ -131,7 +133,7 @@ export function merge(s, base, now, stamp) {
     if (b.type === '작품' || !moved && !renamed) continue;
     const label = b.type === '글' ? `글 '${b.name}'` : `${b.type} '${b.name}'`;
     if (!doc) { if (moved) aside(b.name, x.text, '원고 문서에서 고친 글'); continue; }
-    if (renamed) { S.put({ ...S.get(doc.id), title: x.name }, from, true); log.push(`${label} 제목을 '${x.name}'(으)로 바꿈`); }
+    if (renamed) { S.put({ ...S.get(doc.id), title: x.name }, from, true); if (s.single && b.type === '글') S.put({ ...S.get(s.id), title: x.name }, from, true); log.push(`${label} 제목을 '${x.name}'(으)로 바꿈`); }
     if (!moved || equal(lines(doc.text), x.lines)) continue;             // 앱에 이미 같은 글이 있다
     // 통째로 지워지거나 크게 줄었으면 원고를 덮지 않는다
     if (doc.text.length > 300 && x.text.trim().length < b.text.trim().length * .6 || CUT.test(x.text) && !CUT.test(b.text)) { if (x.text.trim()) aside(b.name, x.text, '확인 필요'); else log.push(`${label}이(가) 문서에서 지워졌지만 앱에는 그대로 둠`); continue; }

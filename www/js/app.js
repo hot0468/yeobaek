@@ -39,7 +39,7 @@ function h(tag, props = {}, ...kids) {
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
 const ICONS = {
   find: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
-  up: 'M6 14.5l6-6 6 6', down: 'M6 9.5l6 6 6-6', close: 'M7 7l10 10M17 7L7 17', drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7',
+  up: 'M6 14.5l6-6 6 6', down: 'M6 9.5l6 6 6-6', close: 'M7 7l10 10M17 7L7 17', moon: 'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M18.4 5.6l-1.1 1.1M6.7 17.3l-1.1 1.1', sync: 'M19 8.5A7.5 7.5 0 0 0 5.3 9M5 15.5A7.5 7.5 0 0 0 18.7 15M19 4.5v4h-4M5 19.5v-4h4', drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -54,6 +54,12 @@ const go = x => { location.hash = x; };
 const tint = s => ({ '--c': COLORS[s?.color] || COLORS.쪽, '--on': LIGHT.includes(s?.color) ? '#1c1d21' : '#fff' });
 function grow(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
 
+// 어둡게/밝게. '기기 설정 따름'이면 지금 보이는 것의 반대로 바꾼다
+const isDark = () => prefs.mode === 'dark' || prefs.mode === 'auto' && matchMedia('(prefers-color-scheme:dark)').matches;
+const darkBtn = () => {
+  const b = ibtn(isDark() ? 'sun' : 'moon', isDark() ? '밝은 화면으로' : '어두운 화면으로', () => { prefs.mode = isDark() ? 'light' : 'dark'; applyPrefs(); b.replaceWith(darkBtn()); });
+  return b;
+};
 let toastTimer;
 function toast(msg, label, act) {
   const t = document.getElementById('toast');
@@ -92,19 +98,33 @@ function chipText() {
   const s = D.state().status;
   return { off: '드라이브 연결', expired: '드라이브 다시 연결', connecting: '로그인 중', syncing: '저장 중', ready: '저장됨', offline: '오프라인', error: '드라이브 저장 실패' }[s];
 }
-const chip = () => btn(chipText(), () => {
+/* 동기화 단추. 누르면 받은함과 원고 문서까지 바로 확인한다 */
+async function syncNow() {
+  editor?.flush();
+  const before = JSON.stringify(D.ls.get('inboxLog') || []);
+  const ok = await D.syncNow();
+  if (ok && D.inbox()?.text) {
+    if (!auto()) return toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet);
+    clearTimeout(inTimer); typed = 0;
+    await autoInbox();
+  }
+  if (JSON.stringify(D.ls.get('inboxLog') || []) === before && !D.inbox()?.text) toast(ok ? '최신 상태입니다.' : D.state().note || '지금은 맞출 수 없습니다. 인터넷 연결을 확인해 주세요.');
+}
+const chip = () => h('button', { type: 'button', id: 'chip', className: 'chip ' + D.state().status, title: '지금 동기화', onclick: () => {
   const s = D.state();
   if (s.status === 'expired') { editor?.flush(); D.connect(); }
-  else if (s.status === 'ready') D.sync();
+  else if (/ready|error|offline/.test(s.status)) syncNow();
+  else if (s.status === 'syncing') return;
   else if (N.isApp && s.status === 'off') D.connect();
   else envSheet();
-}, 'chip', { id: 'chip' });
+} }, PREVIEW || D.state().status === 'off' ? '' : icon('sync'), h('span', {}, chipText()));
 let lastNote = '';
 D.onStatus(({ status, note }) => {
   if (N.isApp && note && note !== lastNote && status !== 'error') toast(note);
   lastNote = note;
   const c = document.getElementById('chip');
-  if (c) c.textContent = chipText();
+  if (c && c.className === 'chip ' + status) c.lastElementChild.textContent = chipText();
+  else c?.replaceWith(chip());
   const made = D.takeCopies();
   if (made.length) toast('다른 기기에서도 같은 글을 고쳤어요. 그쪽 글은 사본으로 남겨 두었습니다.');
 });
@@ -124,12 +144,12 @@ function home() {
       h('small', {}, '이어 쓰기'), h('strong', {}, last.title || '제목 없음'), h('span', {}, last.text.trim().replace(/\s+/g, ' ').slice(-70).replace(/^\S*\s(?=.{20})/, '') || '빈 글')) : '',
     st.length ? h('ul', { className: 'pile' }, st.map(s => {
       const ch = S.list('chapter', s.id);
-      return h('li', {}, h('a', { href: '#s-' + s.id, style: tint(s) }, h('strong', {}, s.title || '제목 없음'), h('small', {}, `${ch.length}편`)));
+      return h('li', {}, h('a', { href: storyLink(s), style: tint(s) }, h('strong', {}, s.title || '제목 없음'), h('small', {}, isSingle(s) ? '단편' : `${ch.length}편`)));
     })) : h('p', { className: 'empty' }, '새 작품을 만들어 보세요.'));
   }
   draw();
   app.replaceChildren(h('main', { className: 'page home' },
-    h('header', { className: 'top' }, chip(), h('span', { className: 'sp' }), ibtn('find', '찾기', () => { find.hidden = !find.hidden; find.hidden ? (find.value = '', draw()) : find.focus(); }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
+    h('header', { className: 'top' }, chip(), h('span', { className: 'sp' }), ibtn('find', '찾기', () => { find.hidden = !find.hidden; find.hidden ? (find.value = '', draw()) : find.focus(); }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), darkBtn(), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
     h('h1', {}, '여백'),
     N.isApp && updateBar(), find, out,
     h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'))));
@@ -151,15 +171,37 @@ function results(q) {
   return hit.length ? h('ul', { className: 'list' }, hit) : h('p', { className: 'empty' }, `'${q}'이(가) 들어간 글이 없습니다.`);
 }
 
+/* 단편: 글이 하나뿐인 작품. 누르면 바로 글이 열리고 제목도 하나로 쓴다 */
+const isSingle = s => !!s?.single && S.list('chapter', s.id).length === 1;
+const storyLink = s => isSingle(s) ? '#c-' + S.list('chapter', s.id)[0].id : '#s-' + s.id;
+const setSingle = (s, on) => {
+  const c = S.list('chapter', s.id)[0], t = s.title || c.title;
+  S.put({ ...S.get(s.id), single: on, ...(on ? { title: t } : {}) });
+  if (on && c.title !== t) S.put({ ...c, title: t }, 'local', true);
+  soon();
+  const to = on ? 'c-' + c.id : 's-' + s.id;
+  location.hash.slice(1) === to ? route() : go(to);
+};
+const storyMenu = (s, ch) => {
+  const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }),
+    ch.length > 1 && btn('제목순으로 정렬', () => { m.close(); sortByTitle(s.id); }),
+    isSingle(s) ? btn('여러 편으로 바꾸기', () => { m.close(); setSingle(s, false); }) : ch.length === 1 && btn('단편으로 바꾸기', () => { m.close(); setSingle(s, true); }),
+    btn('붙여넣어 가져오기', () => { m.close(); importSheet(s.id, isSingle(s) ? 'card' : 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+};
 function storySheet(s) {
   const title = h('input', { id: 'st-title', value: s?.title || '', placeholder: '작품 제목', 'aria-label': '작품 제목' });
   let color = s?.color || Object.keys(COLORS)[S.list('story').length % 8];
+  let single = false;
+  const kind = !s && h('fieldset', { className: 'seg' }, h('legend', {}, '분량'), [['여러 편', false], ['단편 한 편', true]].map(([t, v]) =>
+    h('label', {}, h('input', { type: 'radio', name: 'kind', checked: v === single, onchange: () => (single = v) }), h('span', {}, t))));
   const form = h('form', { onsubmit: e => {
     e.preventDefault();
-    const doc = S.put({ id: S.uid(), type: 'story', created: Date.now(), touched: Date.now(), ...s, title: title.value.trim(), color });
+    const doc = S.put({ id: S.uid(), type: 'story', created: Date.now(), touched: Date.now(), ...s, title: title.value.trim(), color, ...(s ? {} : { single }) });
+    const c = isSingle(doc) ? S.list('chapter', doc.id)[0] : !s && single && S.put({ id: S.uid(), type: 'chapter', storyId: doc.id, title: doc.title, text: '', memos: [], created: Date.now(), order: 1 });
+    if (s && c && c.title !== doc.title) S.put({ ...c, title: doc.title }, 'local', true);
     d.close(); soon();
-    s ? route() : go('s-' + doc.id);
-  } }, title,
+    s ? route() : go(c ? 'c-' + c.id : 's-' + doc.id);
+  } }, title, kind || '',
     h('fieldset', { className: 'colors' }, h('legend', {}, '메모와 표시 색'), Object.entries(COLORS).map(([k, v]) =>
       h('label', { style: { '--c': v } }, h('input', { type: 'radio', name: 'color', checked: k === color, onchange: () => (color = k) }), h('i'), k))),
     h('button', { className: 'main' }, s ? '저장' : '작품 만들기'));
@@ -172,6 +214,7 @@ function story(id, tab) {
   const s = S.get(id);
   if (!s || s.deleted) return go('');
   const ch = S.list('chapter', id);
+  if (tab !== 'k' && isSingle(s)) return go('c-' + ch[0].id);
   const body = tab === 'k' ? cards(id) : ch.length
     ? h('ol', { className: 'chaps' }, ch.map((c, i) => h('li', { className: 'chap', 'data-id': c.id },
         ch.length > 1 && grip(c),
@@ -180,9 +223,7 @@ function story(id, tab) {
     : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
-      h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => {
-        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }), ch.length > 1 && btn('제목순으로 정렬', () => { m.close(); sortByTitle(id); }), btn('붙여넣어 가져오기', () => { m.close(); importSheet(id, 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
-      })),
+      h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => storyMenu(s, ch))),
       h('h1', {}, s.title || '제목 없음'),
       h('p', {}, `${ch.length}편, ${num(ch.reduce((a, c) => a + count(c.text), 0))}자`)),
     h('nav', { className: 'tabs' },
@@ -277,7 +318,7 @@ const note = log => D.ls.set('inboxLog', [...log.map(t => ({ t, at: Date.now() }
 D.hooks.typing = () => Date.now() - typed < 8000;
 D.hooks.before = () => editor?.flush();
 D.hooks.merged = log => { note(log); toast(log.length === 1 ? log[0] : `원고 문서에서 고친 ${log.length}건을 반영했습니다.`, '보기', inboxSheet); };
-D.hooks.broken = s => toast(`'${I.titleOf(s)} 원고'의 제목 줄이 바뀌어 자동으로 옮기지 못했습니다. 고친 내용은 글 목록 끝에 따로 두었습니다.`);
+D.hooks.broken = s => { note([`'${I.titleOf(s)} 원고'에서 고친 내용을 글 목록 끝에 따로 둠`]); toast(`'${I.titleOf(s)} 원고'의 제목 줄이 바뀌어 자동으로 옮기지 못했습니다. 고친 내용은 글 목록 끝에 따로 두었습니다.`); };
 document.addEventListener('input', () => (typed = Date.now()), true);
 function soonInbox() { clearTimeout(inTimer); inTimer = setTimeout(autoInbox, 10000); }
 async function autoInbox() {
@@ -317,7 +358,7 @@ async function inboxSheet() {
     }, 'main'));
   const url = `https://docs.google.com/document/d/${b.id}/edit`;
   const names = S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "예: '첫 작품 원고'";
-  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 작품마다 이름이 '원고'로 끝나는 구글 문서가 하나씩 있으니(${names}), 내 글과 설정은 거기서 읽어. 있는 글이나 설정을 고치라고 하면 그 원고 문서에서 해당 문장만 바로 고쳐. 앱에 자동으로 반영돼. #으로 시작하는 제목 줄은 건드리지 말고, 시키지 않은 문장은 고치지 마. 새 글이나 새 작품을 넣으라고 할 때만 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 있던 내용은 지우지 말고 맨 끝에 덧붙여. json 파일은 앱이 쓰는 거니 건드리지 마.`;
+  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 작품마다 이름이 '원고'로 끝나는 구글 문서가 하나씩 있으니(${names}), 내 글과 설정은 거기서 읽어. 있는 글이나 설정을 고치라고 하면 그 원고 문서에서 해당 문장만 바로 고쳐. 앱에 자동으로 반영돼. #으로 시작하는 제목 줄은 건드리지 말고, 시키지 않은 문장은 고치지 마. 새 글이나 새 작품, 단편을 넣으라고 할 때만 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 있던 내용은 지우지 말고 맨 끝에 덧붙여. json 파일은 앱이 쓰는 거니 건드리지 마.`;
   const log = D.ls.get('inboxLog') || [];
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
@@ -538,7 +579,8 @@ function write(id) {
     if (!saved && text !== S.get(id).text) { saved = true; beforeEdit(S.get(id)); }
     c = S.put({ ...S.get(id), title: title.value, text, memos });
     const st = S.get(c.storyId);
-    if (st && Date.now() - st.touched > 6e5) S.put({ ...st, touched: Date.now() });
+    const same = !isSingle(st) || st.title === title.value.trim();
+    if (st && (!same || Date.now() - st.touched > 6e5)) S.put({ ...st, ...(same ? {} : { title: title.value.trim() }), touched: Date.now() });
     soon();
   }
   function paint() {
@@ -725,8 +767,8 @@ function write(id) {
   vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
-    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, s?.title || '목록')), h('span', { className: 'sp' }), chip(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
-      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), btn('본문 복사', () => { copy(text); m.close(); })));
+    h('header', { className: 'row w-top' }, h('a', { href: isSingle(s) ? '#' : '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, isSingle(s) ? '책장' : s?.title || '목록')), h('span', { className: 'sp' }), chip(), darkBtn(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
+      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
     })),
     chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
   paint();
@@ -935,7 +977,7 @@ if (N.isApp) {
     if (d) { d.close(); return true; }
     if (editor?.closeFind()) return true;
     const h = location.hash;
-    if (h.startsWith('#c-') && editor) { const s = S.get(editor.id)?.storyId; go(s ? 's-' + s : ''); return true; }
+    if (h.startsWith('#c-') && editor) { const s = S.get(S.get(editor.id)?.storyId); go(s && !isSingle(s) ? 's-' + s.id : ''); return true; }
     if (h.length > 1) { go(''); return true; }
     return false;
   };

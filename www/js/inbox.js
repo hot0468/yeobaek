@@ -5,7 +5,7 @@ import { moveMemos } from './text.js';
 import { snapshot } from './versions.js';
 
 export const KINDS = ['인물', '장소', '세계관', '줄거리', '기타'];
-export const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|글|이어쓰기|부분수정|메모|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
+export const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|단편|글|이어쓰기|부분수정|메모|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
 const PART = /^\s*(?:#{1,6}\s*)?\**[[【]?\s*(원문|수정|메모)\s*[\]】]?\**\s*[:：]?\**\s*(.*)$/;
 const norm = t => (t || '').normalize('NFC').replace(/[\s"'“”‘’「」『』<>《》〈〉]/g, '').toLowerCase();
 
@@ -16,6 +16,7 @@ export const GUIDE = [
   '이 문서는 새 글과 새 작품을 넣는 곳입니다. 이미 있는 글과 설정을 고칠 때는 여기 말고 "원고"로 끝나는 문서에서 그 문장을 바로 고치세요.',
   '이 안내 줄들은 지우지 말고, 맨 아래에 이어서 쓰세요. 여백 앱이 읽고 작품에 자동으로 넣은 뒤 비웁니다.',
   '맨 앞에 "# 작품: 작품 제목"을 쓰고, 아래 제목 가운데 맞는 것을 골라 그 밑에 내용을 씁니다. 제목은 "원고" 문서에 적힌 그대로 써야 합니다.',
+  '한 편으로 끝나는 글은 "# 작품" 대신 "# 단편: 제목"을 쓰고 바로 아래에 본문 전문을 씁니다. 설정이 있으면 그 뒤에 이어서 씁니다.',
   '"## 글: 제목"은 새 글을 넣거나 같은 제목의 글 전체를 바꿉니다. 바꿀 때는 줄이거나 생략하지 말고 전문을 씁니다. 본문 첫 줄에 제목을 다시 쓰지 않습니다.',
   '고치기 전 글은 앱이 따로 남기므로 "수정 전", "백업" 같은 사본 글을 만들지 않습니다.',
   '"## 이어쓰기: 글 제목"은 그 글 끝에 붙입니다.',
@@ -66,7 +67,7 @@ export const CUT = /\(?\s*(?:중략|이하\s*(?:동일|생략)|나머지는?\s*(
 export const hash = t => { let a = 5381, b = 52711; for (let i = 0; i < t.length; i++) { a = (a * 33) ^ t.charCodeAt(i); b = (b * 31) ^ t.charCodeAt(i); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
 
 export function pickStory(raw) {
-  const list = S.list('story'), own = list.filter(s => s.id !== 'guide'), named = parse(raw).find(b => b.type === '작품');
+  const list = S.list('story'), own = list.filter(s => s.id !== 'guide'), named = parse(raw).find(b => b.type === '작품' || b.type === '단편');
   if (named) return { story: list.find(s => norm(titleOf(s)) === norm(named.name)), name: named.name };
   return own.length === 1 ? { story: own[0] } : { ask: true };
 }
@@ -104,6 +105,17 @@ export function apply(raw, now = Date.now()) {
   const lost = (name, what, list) => { add(`${name} (넣지 못한 ${what})`, list.map(p => `원문: ${p.from}\n\n${what}: ${p.to}`).join('\n\n* * *\n\n')); };
 
   for (const b of parse(raw)) {
+    if (b.type === '단편') {                                             // 한 편짜리: 작품과 글의 제목이 같다
+      const t = withoutTitle(b.name, cleanText(b.body)), had = S.list('story').some(s => norm(titleOf(s)) === norm(b.name));
+      enter(b.name);
+      if (!had) { put({ ...S.get(story.id), single: true }); story = S.get(story.id); }
+      const c = S.list('chapter', story.id)[0];
+      if (!t) continue;
+      if (!c) { make({ type: 'chapter', storyId: story.id, title: b.name, text: t, memos: [], order: 1 }); if (had) log.push(`글 '${b.name}' 추가`); }
+      else if (CUT.test(t) && !CUT.test(c.text) || c.text.length > 300 && t.length < c.text.length * .6) add(`${b.name} (확인 필요)`, t);
+      else change(c, t, '바꿈');
+      continue;
+    }
     if (b.type === '작품') { enter(b.name); if (!b.body) continue; }
     if (!story) continue;
     if (!b.type || b.type === '작품') {
