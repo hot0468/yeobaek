@@ -15,6 +15,8 @@ const KINDS = {
 };
 const FONTS = { 고운바탕: '"Gowun Batang"', 나눔명조: '"Nanum Myeongjo"', 본명조: '"Noto Serif KR"', 고운돋움: '"Gowun Dodum"', 플렉스산스: '"IBM Plex Sans KR"' };
 const prefs = { font: '고운바탕', size: 18, line: 1.9, width: 640, mode: 'auto', ...D.ls.get('prefs') };
+// 폰에서는 본문도 한 단계 작게 시작한다. 직접 바꾼 크기는 건드리지 않는다
+if (!prefs.v) { prefs.v = 2; if (prefs.size === 18 && matchMedia('(max-width:699px)').matches) prefs.size = 16; }
 
 /* 작은 도구들 */
 function h(tag, props = {}, ...kids) {
@@ -62,7 +64,7 @@ function sheet(title, body, onclose) {
       h('header', {}, h('h2', {}, title), btn('닫기', () => d.close(), 'text')),
       body));
   d.addEventListener('click', e => { if (e.target === d) d.close(); });
-  d.addEventListener('close', () => { document.activeElement?.blur?.(); onclose?.(); d.remove(); });
+  d.addEventListener('close', () => { if (d.contains(document.activeElement)) document.activeElement.blur(); onclose?.(); d.remove(); });
   document.body.append(d);
   d.showModal();
   return d;
@@ -400,7 +402,24 @@ function write(id) {
   const memoBtn = tool('메모', () => listSheet());
   const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, tool('문단 메모', () => add('paragraph')), memoBtn,
     tool('설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
+  const marks = h('div', { className: 'marks', role: 'group', 'aria-label': '문장부호' },
+    [['“”', '큰따옴표', '“', '”'], ['‘’', '작은따옴표', '‘', '’'], ['…', '말줄임표', '…', '']].map(([t, label, a, b]) =>
+      h('button', { type: 'button', title: label, 'aria-label': label, onclick: () => mark(a, b) }, t)));
+  bar.prepend(marks);
   bar.addEventListener('pointerdown', e => e.preventDefault());
+  // 고른 글이 있으면 감싸고, 없으면 따옴표 사이에 커서를 둔다. 닫는 따옴표 앞에서 다시 누르면 밖으로 나간다
+  function mark(a, b) {
+    if (composing) ta.blur();                                         // 조합 중인 한글을 먼저 끝낸다
+    ta.focus({ preventScroll: true });
+    const from = ta.selectionStart, to = ta.selectionEnd, body = ta.value.slice(from, to);
+    if (b && !body && ta.value[from] === b) return ta.setSelectionRange(from + 1, from + 1);
+    const t = b ? a + body + b : a;
+    if (!document.execCommand('insertText', false, t)) {              // 되돌리기(Ctrl+Z)가 되는 방식을 먼저 쓴다
+      ta.setRangeText(t, from, to, 'end');
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    if (b && !body) ta.setSelectionRange(from + 1, from + 1);
+  }
 
   const sib = S.list('chapter', c.storyId);
   const chapNav = sib.length > 1 && h('nav', { className: 'side', 'aria-label': '다른 글' }, sib.map(x => h('a', { href: '#c-' + x.id, 'aria-current': x.id === id && 'page' }, x.title || '제목 없음')));
