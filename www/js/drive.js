@@ -2,7 +2,7 @@
 import * as S from './store.js';
 import * as N from './native.js';
 import { GUIDE, titleOf, hash } from './inbox.js';
-import { manuscript, merge, sum } from './twoway.js';
+import { manuscripts, merge, sum } from './twoway.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files';
@@ -170,15 +170,15 @@ async function takeEdits(s, f, bf) {
   let base = await getBase(f.id);
   if (base?.time === f.modifiedTime) return;
   const now = await readCopy(f.id);
-  if (sum(now) === f.properties.n) { await setBase(f.id, { time: f.modifiedTime, n: f.properties.n, text: now }); waiting.delete(f.id); return; }
+  if (sum(now) === f.properties.n) { await setBase(f.id, { ...(base?.n === f.properties.n ? base : { n: f.properties.n, text: now }), time: f.modifiedTime }); waiting.delete(f.id); return; }
   // 고치는 중일 수 있으니 한 번 더 볼 때까지 그대로면 옮긴다. 여기서 한창 쓰는 중이어도 기다린다
   if (!force && waiting.get(f.id) !== f.modifiedTime) { waiting.set(f.id, f.modifiedTime); return 'wait'; }
   if (!force && hooks.typing()) return 'wait';
   hooks.before();
-  const mine = manuscript(S.get(s.id));
   // 다른 기기가 올린 뒤 바로 AI가 고쳤으면 이 기기에는 기준이 없다. 드라이브에 함께 둔 기준을 받는다
-  if (base?.n !== f.properties.n) base = mine.sum === f.properties.n ? { text: mine.text } : bf?.properties.n === f.properties.n ? await download(bf.id) : null;
-  const r = base && mine.safe ? merge(S.get(s.id), base.text, now, f.modifiedTime) : { broken: true, log: [] };
+  if (bf?.properties.n === f.properties.n && !(base?.n === f.properties.n && base.ids)) base = await download(bf.id);
+  else if (base?.n !== f.properties.n) base = null;
+  const r = base ? merge(S.get(s.id), base.text, now, f.modifiedTime, base.ids) : { broken: true, log: [] };
   if (r.broken) {
     const id = 'br' + S.uid();
     S.put({ id, type: 'chapter', storyId: s.id, title: '원고 문서에서 고친 내용 (확인 필요)', text: now.replace(/^\s{0,3}#+\s*/gm, ''), memos: [], created: Date.now(), order: (S.list('chapter', s.id).at(-1)?.order || 0) + 1 }, 'inbox');
@@ -188,26 +188,38 @@ async function takeEdits(s, f, bf) {
   again = true;                                                       // 고친 글을 다른 기기로도 보낸다
   return 'now';
 }
+const trash = f => call(`${API}/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
 async function mirror(files) {
   if (!box) return;
   // 버린 작품의 원고는 AI가 읽지 못하게 드라이브 휴지통으로 보낸다
-  for (const f of files) if (/^(copy|base)$/.test(f.properties?.role) && S.get(f.properties.story)?.deleted)
-    await call(`${API}/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
-  const by = role => new Map(files.filter(f => f.properties?.role === role).map(f => [f.properties.story, f])), have = by('copy'), based = by('base');
+  const mine = files.filter(f => /^(copy|base)$/.test(f.properties?.role));
+  for (const f of mine) if (S.get(f.properties.story)?.deleted) await trash(f);
+  const at = (role, story, part) => mine.find(f => f.properties.role === role && f.properties.story === story && (+f.properties.part || 1) === part);
   for (const s of S.list('story')) {
     if (s.id === 'guide') continue;
-    const f = have.get(s.id), bf = based.get(s.id), got = f && await takeEdits(s, f, bf);
-    if (got === 'wait') continue;
-    const m = manuscript(S.get(s.id));
-    // 쓰는 동안 매번 올리지 않고 3분에 한 번만 올린다
-    if (got !== 'now' && (f?.properties.h === m.hash || Date.now() - (lastCopy.get(s.id) || 0) < 18e4)) continue;
-    // 올리기 직전에 AI가 고쳤으면 덮지 않고 다음에 읽는다
-    if (f && (await json(`${API}/${f.id}?fields=modifiedTime`)).modifiedTime !== f.modifiedTime) continue;
-    lastCopy.set(s.id, Date.now());
-    const meta = { name: `${titleOf(s)} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash, n: m.sum, k: hash(m.hash + m.sum) } };
-    await writeDoc(bf?.id, bf ? { properties: { n: m.sum } } : { name: `${titleOf(s)} 기준.json`, mimeType: 'application/json', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'base', story: s.id, n: m.sum } }, JSON.stringify({ text: m.text }), 'application/json');
-    const up = await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
-    await setBase(up.id, { time: up.modifiedTime, n: m.sum, text: m.text });
+    const own = mine.filter(f => f.properties.role === 'copy' && f.properties.story === s.id), held = new Set();
+    let got = false;
+    for (const f of own) {
+      const part = +f.properties.part || 1, r = await takeEdits(s, f, at('base', s.id, part));
+      if (r === 'wait') held.add(part);
+      if (r === 'now') { got = true; f.taken = true; }
+    }
+    const parts = manuscripts(S.get(s.id));
+    for (let i = 0; i < parts.length; i++) {
+      const m = parts[i], part = i + 1, f = at('copy', s.id, part), bf = at('base', s.id, part), key = s.id + '/' + part;
+      if (held.has(part)) continue;
+      // 쓰는 동안 매번 올리지 않고 문서마다 3분에 한 번만 올린다
+      if (!f?.taken && (f?.properties.h === m.hash || !got && Date.now() - (lastCopy.get(key) || 0) < 18e4)) continue;
+      // 올리기 직전에 AI가 고쳤으면 덮지 않고 다음에 읽는다
+      if (f && (await json(`${API}/${f.id}?fields=modifiedTime`)).modifiedTime !== f.modifiedTime) continue;
+      lastCopy.set(key, Date.now());
+      const about = { app: 'yeobaek', story: s.id, part: String(part), n: m.sum }, parents = async id => id ? {} : { parents: [folderId || await makeFolder()] };
+      await writeDoc(bf?.id, { name: `${titleOf(s)} 기준${parts.length > 1 ? ' ' + part : ''}.json`, ...(bf ? {} : { mimeType: 'application/json' }), ...await parents(bf), properties: { ...about, role: 'base' } }, JSON.stringify({ text: m.text, ids: m.ids }), 'application/json');
+      const up = await writeDoc(f?.id, { name: m.name, ...(f ? {} : { mimeType: 'application/vnd.google-apps.document' }), ...await parents(f), properties: { ...about, role: 'copy', h: m.hash, k: hash(m.hash + m.sum) } }, m.text);
+      await setBase(up.id, { time: up.modifiedTime, n: m.sum, text: m.text, ids: m.ids });
+    }
+    // 글이 줄어 남는 문서는 치운다
+    for (const f of mine) if (f.properties.story === s.id && (+f.properties.part || 1) > parts.length && !held.size) await trash(f);
   }
 }
 let folderId = null;

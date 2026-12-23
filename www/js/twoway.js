@@ -101,17 +101,35 @@ const nameOf = d => key(d.type === 'story' ? titleOf(d) : d.title || '제목 없
 const headOf = d => (d.type === 'story' ? '작품' : d.type === 'chapter' ? '글' : d.kind) + ':' + nameOf(d);
 const items = s => [s, ...KINDS.flatMap(k => S.list('card', s.id).filter(c => c.kind === k)), ...S.list('chapter', s.id)];
 
-export function manuscript(s) {
-  const text = [`[여백 원고] "${titleOf(s)}"의 글과 설정입니다. 여기서 문장을 바로 고치면 여백 앱에도 반영됩니다. #으로 시작하는 제목 줄은 지우거나 바꾸지 말고, 새 글과 새 작품은 "여백 받은함" 문서에 적어 주세요.`,
-    ...items(s).map(d => d.type === 'story' ? `# 작품: ${nameOf(d)}` : `## ${headOf(d).replace(':', ': ')}\n${guard(d.text)}`)].join('\n\n');
-  // 글 안에 제목 줄처럼 생긴 줄이 있으면 나눌 수 없으니 읽기용으로만 쓴다
-  const parts = sections(text), all = items(s), safe = parts.length === all.length && parts.every((p, i) => p.head === headOf(all[i]));
-  return { text, hash: hash(text), sum: sum(text), safe };
+const PART = 5e4;                                                     // 원고 문서 하나에 넣는 글자 수
+const cache = new Map();
+// 작품의 원고 문서들. 긴 작품은 AI가 다 읽을 수 있게 5만 자쯤마다 나눈다
+export function manuscripts(s) {
+  const all = items(s), sig = all.map(d => d.id + S.rec(d.id)?.rev).join();
+  if (cache.get(s.id)?.sig === sig) return cache.get(s.id).parts;
+  const size = d => (d.text || '').length, groups = [[]], whole = all.slice(1).reduce((n, d) => n + size(d), 0) <= PART * 1.2;
+  let n = 0;
+  for (const d of all.slice(1)) {
+    const g = groups.at(-1), turn = d.type === 'chapter' && g.some(x => x.type === 'card');   // 긴 작품의 설정은 1번 문서에 따로 둔다
+    if (!whole && g.length && (turn || n + size(d) > PART)) { groups.push([d]); n = size(d); } else { g.push(d); n += size(d); }
+  }
+  const title = titleOf(s), short = d => nameOf(d).slice(0, 18);
+  const parts = groups.map((g, k) => {
+    const range = g.length ? g[0].type === 'card' ? '설정' : g.length > 1 ? `${short(g[0])} ~ ${short(g.at(-1))}` : short(g[0]) : '';
+    const where = groups.length > 1 ? ` 긴 작품이라 ${groups.length}개 문서로 나뉘어 있고, 이 문서는 ${k + 1}번(${range})입니다.` : '';
+    const list = [s, ...g], text = [`[여백 원고] "${title}"의 글과 설정입니다.${where} 여기서 문장을 바로 고치면 여백 앱에도 반영됩니다. #으로 시작하는 제목 줄은 지우거나 바꾸지 말고, 새 글과 새 작품은 "여백 받은함" 문서에 적어 주세요.`,
+      ...list.map(d => d.type === 'story' ? `# 작품: ${nameOf(d)}` : `## ${headOf(d).replace(':', ': ')}\n${guard(d.text)}`)].join('\n\n');
+    const cut = sections(text), safe = cut.length === list.length && cut.every((p, i) => p.head === headOf(list[i]));
+    return { name: groups.length > 1 ? `${title} 원고 ${k + 1} (${range})` : `${title} 원고`, text, hash: hash(text), sum: sum(text), safe, ids: list.map(d => d.id) };
+  });
+  cache.set(s.id, { sig, parts });
+  return parts;
 }
 
 // 결과: { log } 또는 제목 줄이 망가져 나눌 수 없으면 { broken: true }
-export function merge(s, base, now, stamp) {
-  const B = sections(base), N = sections(now), log = [], from = 'inbox', tag = hash(s.id + stamp);
+// ids: 기준 글의 제목 줄마다 어느 글이었는지. 같은 제목이 여럿이거나 앱에서 제목을 바꿨어도 맞는 글을 찾는다
+export function merge(s, base, now, stamp, ids) {
+  const B = sections(base), N = sections(now), log = [], from = 'inbox', tag = hash(s.id + stamp + sum(base));
   let n = 0;
   const pairs = [], extra = [];
   const other = N.length === B.length ? N.filter((x, i) => x.head !== B[i].head).length : 9;
@@ -128,7 +146,8 @@ export function merge(s, base, now, stamp) {
     log.push(`'${name} (${why})' 글로 따로 넣음`);
   };
   for (const [b, x] of pairs) {
-    const at = left.findIndex(d => headOf(d) === b.head), doc = at < 0 ? null : S.get(left.splice(at, 1)[0].id);
+    const at = ids?.length === B.length ? left.findIndex(d => d.id === ids[B.indexOf(b)]) : left.findIndex(d => headOf(d) === b.head);
+    const doc = at < 0 ? null : S.get(left.splice(at, 1)[0].id);
     const moved = hunks(b.lines, x.lines).length > 0, renamed = b.head !== x.head && b.type === x.type && b.type !== '작품';
     if (b.type === '작품' || !moved && !renamed) continue;
     const label = b.type === '글' ? `글 '${b.name}'` : `${b.type} '${b.name}'`;

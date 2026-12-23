@@ -133,19 +133,28 @@ const soon = () => { clearTimeout(syncTimer); syncTimer = setTimeout(() => { edi
 
 /* 첫 화면: 쌓아 둔 책. 많이 쓸수록 책이 두꺼워진다 */
 function home() {
+  const shelf = { kind: 'all', sort: 'new', ...D.ls.get('shelf') };
+  const pick = p => { Object.assign(shelf, p); D.ls.set('shelf', shelf); draw(); };
   const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾을 말', hidden: true, oninput: draw });
   const out = h('div', { className: 'out' });
   function draw() {
     const q = find.value.trim();
     if (q) return out.replaceChildren(results(q));
-    const st = S.list('story');
+    const every = S.list('story'), many = every.length > 3, singles = every.filter(isSingle).length;
+    const st = every.filter(s => !many || shelf.kind === 'all' || isSingle(s) === (shelf.kind === 'one'));
+    if (many && shelf.sort === 'name') st.sort((a, b) => a.title.localeCompare(b.title, 'ko', { numeric: true }));
+    const tab = (k, t, n) => h('button', { type: 'button', 'aria-pressed': String(shelf.kind === k), onclick: () => pick({ kind: k }) }, t, h('small', {}, n));
+    const plain = every.filter(canSingle);
     const last = S.list('chapter').filter(c => { const s = S.get(c.storyId); return s && !s.deleted && s.id !== 'guide'; }).sort((a, b) => b.updated - a.updated)[0];
     out.replaceChildren(last ? h('a', { className: 'resume', href: '#c-' + last.id, style: tint(S.get(last.storyId)) },
       h('small', {}, '이어 쓰기'), h('strong', {}, last.title || '제목 없음'), h('span', {}, last.text.trim().replace(/\s+/g, ' ').slice(-70).replace(/^\S*\s(?=.{20})/, '') || '빈 글')) : '',
+    many ? h('div', { className: 'shelf' }, h('div', { role: 'group', 'aria-label': '작품 구분' }, tab('all', '전체', every.length), tab('long', '장편', every.length - singles), tab('one', '단편', singles)),
+      btn(shelf.sort === 'new' ? '최근순' : '제목순', () => pick({ sort: shelf.sort === 'new' ? 'name' : 'new' }), 'text', { title: '정렬 바꾸기' })) : '',
+    many && plain.length > 1 && shelf.kind !== 'one' ? h('button', { type: 'button', className: 'offer', onclick: () => makeSingles(plain) }, `글이 하나뿐인 작품 ${plain.length}개를 단편으로 바꾸기`) : '',
     st.length ? h('ul', { className: 'pile' }, st.map(s => {
       const ch = S.list('chapter', s.id);
       return h('li', {}, h('a', { href: storyLink(s), style: tint(s) }, h('strong', {}, s.title || '제목 없음'), h('small', {}, isSingle(s) ? '단편' : `${ch.length}편`)));
-    })) : h('p', { className: 'empty' }, '새 작품을 만들어 보세요.'));
+    })) : h('p', { className: 'empty' }, many ? '여기에 해당하는 작품이 없습니다.' : '새 작품을 만들어 보세요.'));
   }
   draw();
   app.replaceChildren(h('main', { className: 'page home' },
@@ -174,6 +183,25 @@ function results(q) {
 /* 단편: 글이 하나뿐인 작품. 누르면 바로 글이 열리고 제목도 하나로 쓴다 */
 const isSingle = s => !!s?.single && S.list('chapter', s.id).length === 1;
 const storyLink = s => isSingle(s) ? '#c-' + S.list('chapter', s.id)[0].id : '#s-' + s.id;
+// 작품과 글의 제목이 같거나 한쪽이 비었을 때만 한꺼번에 바꾼다. 제목이 다르면 연작일 수 있다
+const canSingle = s => {
+  if (s.id === 'guide' || s.single) return false;
+  const c = S.list('chapter', s.id), x = t => t.replace(/\s/g, '');
+  return c.length === 1 && (!s.title || !c[0].title || x(s.title) === x(c[0].title));
+};
+function makeSingles(list) {
+  const was = list.map(s => [s, S.list('chapter', s.id)[0]]);
+  for (const [s, c] of was) {
+    const t = s.title || c.title;
+    S.put({ ...s, single: true, title: t }, 'local', true);
+    if (c.title !== t) S.put({ ...c, title: t }, 'local', true);
+  }
+  soon(); route();
+  toast(`${was.length}개를 단편으로 바꿨습니다.`, '되돌리기', () => {
+    for (const [s, c] of was) { S.put({ ...S.get(s.id), single: false, title: s.title }, 'local', true); S.put({ ...S.get(c.id), title: c.title }, 'local', true); }
+    soon(); route();
+  });
+}
 const setSingle = (s, on) => {
   const c = S.list('chapter', s.id)[0], t = s.title || c.title;
   S.put({ ...S.get(s.id), single: on, ...(on ? { title: t } : {}) });
@@ -181,6 +209,7 @@ const setSingle = (s, on) => {
   soon();
   const to = on ? 'c-' + c.id : 's-' + s.id;
   location.hash.slice(1) === to ? route() : go(to);
+  if (on && c.title && c.title !== t) toast(`글 제목 '${c.title}'이(가) 작품 제목으로 바뀌었습니다.`, '되돌리기', () => { S.put({ ...S.get(s.id), single: false }); S.put({ ...S.get(c.id), title: c.title }, 'local', true); soon(); go('s-' + s.id); });
 };
 const storyMenu = (s, ch) => {
   const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }),
@@ -357,8 +386,8 @@ async function inboxSheet() {
       try { await D.makeInbox(); body.closest('dialog')?.close(); inboxSheet(); } catch { e.target.disabled = false; toast('받은함을 만들지 못했습니다. 다시 시도해 주세요.'); }
     }, 'main'));
   const url = `https://docs.google.com/document/d/${b.id}/edit`;
-  const names = S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "예: '첫 작품 원고'";
-  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 작품마다 이름이 '원고'로 끝나는 구글 문서가 하나씩 있으니(${names}), 내 글과 설정은 거기서 읽어. 있는 글이나 설정을 고치라고 하면 그 원고 문서에서 해당 문장만 바로 고쳐. 앱에 자동으로 반영돼. #으로 시작하는 제목 줄은 건드리지 말고, 시키지 않은 문장은 고치지 마. 새 글이나 새 작품, 단편을 넣으라고 할 때만 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 있던 내용은 지우지 말고 맨 끝에 덧붙여. json 파일은 앱이 쓰는 거니 건드리지 마.`;
+  const names = S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "'첫 작품 원고'";
+  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 작품마다 '작품 이름 + 원고'라는 구글 문서가 있으니(예: ${names}) 내 글과 설정은 거기서 읽어. 긴 작품은 '원고 1', '원고 2'처럼 나뉘고 괄호 안에 어느 글부터 어느 글까지 들었는지 적혀 있으니, 필요한 글이 든 문서만 열어. 있는 글이나 설정을 고치라고 하면 그 원고 문서에서 해당 문장만 바로 고쳐. 앱에 자동으로 반영돼. #으로 시작하는 제목 줄은 건드리지 말고, 시키지 않은 문장은 고치지 마. 새 글이나 새 작품, 단편을 넣으라고 할 때만 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 있던 내용은 지우지 말고 맨 끝에 덧붙여. json 파일은 앱이 쓰는 거니 건드리지 마.`;
   const log = D.ls.get('inboxLog') || [];
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
