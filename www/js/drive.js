@@ -111,9 +111,9 @@ async function listFiles() {
 const download = async id => (await call(`${API}/${id}?alt=media`)).json();
 
 async function upload(doc, fileId, folder) {
-  const kind = { story: '작품', chapter: '글', card: '설정' }[doc.type];
+  const kind = { story: '작품', chapter: '글', card: '설정', version: '이전 글' }[doc.type];
   const meta = { name: `${kind} ${doc.title || '제목 없음'}.json`, mimeType: 'application/json' };
-  if (!fileId) Object.assign(meta, { parents: [folder], properties: { app: 'yeobaek', docId: doc.id } });
+  if (!fileId) Object.assign(meta, { parents: [folder], properties: { app: 'yeobaek', docId: doc.id, kind: doc.type } });
   const b = 'yb' + S.uid();
   const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(doc)}\r\n--${b}--`;
   return json(`${UP}${fileId ? '/' + fileId : ''}?uploadType=multipart&fields=id,md5Checksum`,
@@ -125,6 +125,7 @@ export function reconcile(L, R) {
   if (JSON.stringify(L) === JSON.stringify(R)) return { same: true };
   if (L.deleted && !R.deleted) return { take: R };
   if (R.deleted) return { keep: L };
+  if (L.type === 'version') return { keep: L };
   if (L.type === 'story') return R.updated > L.updated ? { take: R } : { keep: L };
   if (L.title === R.title && L.text === R.text) {
     if (L.type === 'card') return { keep: L };
@@ -140,13 +141,20 @@ async function pool(items, fn) {
 }
 
 // 받은함을 쓰면 작품마다 AI가 읽을 원고 문서를 하나씩 맞춰 둔다
+const lastCopy = new Map();
+export const copyNow = () => lastCopy.clear();
 async function mirror(files) {
   if (!box) return;
+  // 버린 작품의 원고는 AI가 읽지 못하게 드라이브 휴지통으로 보낸다
+  for (const f of files) if (f.properties?.role === 'copy' && S.get(f.properties.story)?.deleted)
+    await call(`${API}/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
   const have = new Map(files.filter(f => f.properties?.role === 'copy').map(f => [f.properties.story, f]));
   for (const s of S.list('story')) {
     if (s.id === 'guide') continue;
     const f = have.get(s.id), m = manuscript(s);
-    if (f?.properties.h === m.hash) continue;
+    // 쓰는 동안 매번 올리지 않고 3분에 한 번만 올린다
+    if (f?.properties.h === m.hash || Date.now() - (lastCopy.get(s.id) || 0) < 18e4) continue;
+    lastCopy.set(s.id, Date.now());
     const meta = { name: `${titleOf(s)} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash } };
     await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
   }
@@ -227,6 +235,10 @@ export async function sync() {
     };
     const push = async (id, f) => {
       const r = S.rec(id), rev = r.rev;
+      if (r.doc.type === 'version' && r.doc.purged) {                  // 오래된 이전 글은 파일째 지운다
+        if (f) await call(`${API}/${f.id}`, { method: 'DELETE' }).catch(e => { if (e.code !== 404) throw e; });
+        return S.drop(id);
+      }
       if (f) {
         const cur = await json(`${API}/${f.id}?fields=md5Checksum`);
         if (cur.md5Checksum !== f.md5Checksum) { again = true; return; }  // 방금 다른 기기가 저장했다
@@ -234,7 +246,8 @@ export async function sync() {
       const up = await upload(r.doc, f?.id, folder);
       S.save({ ...S.rec(id), synced: rev, md5: up.md5Checksum, fileId: up.id }, 'sync');
     };
-    await pool(byDoc, async ([id, f]) => {
+    // 원고를 먼저, 이전 글은 나중에 받는다
+    await pool([...byDoc].sort((a, b) => (a[1].properties.kind === 'version') - (b[1].properties.kind === 'version')), async ([id, f]) => {
       const r = S.rec(id), seen = r?.rev ?? -1;
       const changed = !r || r.md5 !== f.md5Checksum;
       if (!changed) { if (S.dirty(r)) await push(id, f); return; }
@@ -248,6 +261,8 @@ export async function sync() {
       if (v.keep !== cur.doc) S.save({ ...cur, doc: v.keep, rev: cur.rev + 1 }, 'drive');
       await push(id, f);
     });
+    // 다른 기기가 지운 이전 글은 다시 올리지 않고 여기서도 지운다
+    S.all().filter(r => r.doc.type === 'version' && r.fileId && !byDoc.has(r.id)).forEach(r => S.drop(r.id));
     const fresh = S.all().filter(r => !byDoc.has(r.id) && (S.dirty(r) || r.fileId));
     if (fresh.length && !folder) {
       folder = await makeFolder();

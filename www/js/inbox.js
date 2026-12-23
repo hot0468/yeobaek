@@ -1,7 +1,8 @@
-// 받은함에 들어온 내용을 작품에 넣는다. 원래 글을 바꿀 때는 언제나 고치기 전 글을 휴지통에 남긴다.
+// 받은함에 들어온 내용을 작품에 넣는다. 원래 글을 바꿀 때는 언제나 고치기 전 글을 '이전 글'에 남긴다.
 import * as S from './store.js';
 import { toCards, toChapters, looksLikeSettings, clean, cleanText } from './importer.js';
 import { moveMemos } from './text.js';
+import { snapshot } from './versions.js';
 
 const KINDS = ['인물', '장소', '세계관', '줄거리', '기타'];
 const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|글|이어쓰기|부분수정|메모|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
@@ -70,10 +71,9 @@ export function apply(raw, now = Date.now()) {
   const put = d => S.put(d, 'inbox');
   const make = d => { const i = id(); if (!S.get(i)) put({ id: i, created: now, ...d }); return S.get(i); };
   let story = pick.story;
-  const enter = name => { story = S.list('story').find(s => norm(titleOf(s)) === norm(name)) || make({ type: 'story', title: name, color: ['쪽', '연지', '치자', '쑥', '먹', '가지', '하늘', '살구'][S.list('story').length % 8], touched: now }); };
+  const enter = name => { story = S.list('story').find(s => norm(titleOf(s)) === norm(name)); if (story) return; log.push(`작품 '${name}' 만듦`); story = make({ type: 'story', title: name, color: ['쪽', '연지', '치자', '쑥', '먹', '가지', '하늘', '살구'][S.list('story').length % 8], touched: now }); };
   const next = type => (S.list(type, story.id).at(-1)?.order || 0) + 1;
-  const stamp = new Date(now).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
-  const keep = d => { const i = id(); if (!S.get(i)) put({ ...d, id: i, title: `${d.title} (${stamp} 고치기 전)`, deleted: true }); };
+  const keep = d => snapshot(d, 'AI가 고치기 전', id(), 'inbox');
   const chapter = name => S.list('chapter', story.id).find(c => norm(c.title) === norm(name));
   const add = (title, text) => { make({ type: 'chapter', storyId: story.id, title, text, memos: [], order: next('chapter') }); log.push(`글 '${title || '제목 없음'}' 추가`); };
   const change = (c, text, what) => {

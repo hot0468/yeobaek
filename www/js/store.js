@@ -52,6 +52,11 @@ export function put(doc, from = 'local', still = false) {
   save({ md5: null, fileId: null, synced: 0, ...old, id: doc.id, doc, rev: (old?.rev || 0) + 1 }, from);
   return doc;
 }
+// 기록까지 완전히 없앤다(이전 글 정리에만 쓴다)
+export function drop(id) {
+  recs.delete(id);
+  try { db?.transaction('recs', 'readwrite').objectStore('recs').delete(id); } catch {}
+}
 // 예시 글: 고치기 전에는 드라이브에 올리지 않는다
 export const seed = doc => save({ id: doc.id, doc, rev: 0, synced: 0, md5: null, fileId: null }, 'local');
 

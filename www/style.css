@@ -53,10 +53,19 @@ code{overflow-wrap:anywhere;font-size:14px;flex:1 1 200px}
 .page>.foot button{pointer-events:auto;border-radius:99px;padding:0 28px}
 .list li{border-bottom:1px solid var(--rule)}.list a{display:grid;gap:3px;padding:15px 0}
 .list strong{font:400 17px/1.5 var(--serif)}.list span{color:var(--dim);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.list small{font-size:13px;color:var(--dim)}
-.cards section{padding:8px 0}.cards section>header{display:flex;justify-content:space-between;align-items:center}
-.cards h2{font-size:13px;color:var(--dim)}
-.cards summary{padding:11px 0;cursor:pointer;font:400 17px/1.5 var(--serif);list-style:none}.cards summary::-webkit-details-marker{display:none}
-.cards details>input{margin:4px 0 8px}.cards details[open]{padding-bottom:12px}
+.cards section{margin-top:26px}.cards section:first-child{margin-top:12px}
+.cards h2,.sheet-in .env h3{display:flex;align-items:center;gap:7px;margin:0 0 9px 4px;font-size:14px;font-weight:600;color:var(--ink)}.cards h2 small{font-weight:400;color:var(--dim)}
+.sheet-in .env h3:not(:first-child){margin-top:26px}
+.group{background:var(--field);border-radius:14px;overflow:hidden}
+.group input:not([type=radio],[type=range],[type=checkbox]),.group select,.group textarea,.env .group button{background-color:var(--bg)}.env .group button.main{background:var(--ink)}
+.env .group{padding:14px 16px}.env .group label:not(.controls label){display:grid;gap:6px}
+.who{display:flex;justify-content:space-between;gap:12px;align-items:baseline}.who small{color:var(--dim)}
+.cards details{border-bottom:1px solid var(--rule)}
+.cards summary{display:flex;align-items:center;gap:12px;padding:12px 14px 12px 16px;cursor:pointer;list-style:none}.cards summary::-webkit-details-marker{display:none}
+.cards summary div{flex:1;display:grid}.cards summary strong{font:400 17px/1.5 var(--serif)}.cards summary span{font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cards summary svg{width:17px;height:17px;color:var(--dim);transition:rotate .15s}.cards details[open] summary svg{rotate:180deg}.cards details[open] summary span{display:none}
+.fields{display:grid;gap:12px;padding:2px 14px 8px}.fields label{display:grid;gap:5px;font-size:12px;color:var(--dim)}.fields input,.fields textarea{color:var(--ink)}
+.group .add{width:100%;border-radius:0;background:none;color:var(--dim);text-align:left;padding:0 16px;font-size:14px}.group .add::before{content:"+";margin-right:9px;font-size:17px}.group .add:hover{color:var(--ink)}
 #update{margin:8px 0;padding:8px 8px 8px 18px;background:var(--field);border-radius:14px}#update button{min-height:40px;border-radius:10px}
 
 /* 글쓰기 */
@@ -71,6 +80,12 @@ input.w-title:not([type=radio]){margin:34px 0 0;padding:0;min-height:0;backgroun
 @supports (-webkit-touch-callout:none){.mirror{padding:0 3px}}
 mark{color:inherit;background:light-dark(color-mix(in oklab,var(--c) 13%,#fff),oklch(from var(--c) .34 calc(c*.55) h));border-radius:3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
 mark.on{background:light-dark(color-mix(in oklab,var(--c) 28%,#fff),oklch(from var(--c) .46 calc(c*.7) h))}
+mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.hit.now{background:light-dark(#ffc53d,#b07d00)}
+.find{position:sticky;top:0;z-index:3;display:grid;gap:6px;margin-inline:-14px;padding:10px 14px;background:var(--bg);border-bottom:1px solid var(--rule)}
+.find .row{flex-wrap:nowrap;gap:4px}.find .row+.row{gap:6px}.find input{flex:1}.find .count{min-width:46px;padding:0 4px}.find .row+.row button{flex:none;padding:0 14px}
+.finding .w-top{display:none}
+.vers button{display:flex;justify-content:space-between;align-items:baseline;gap:12px;width:100%;padding:12px 2px;background:none;text-align:left;border-radius:0;border-bottom:1px solid var(--rule)}.vers small{color:var(--dim);text-align:right}
+.old{max-height:46vh;overflow:auto;font:400 15px/1.8 var(--write);padding:14px 16px;background:var(--field);border-radius:12px}
 .w-top,.side,.bar>*{transition:opacity .4s}.calm .w-top,.calm .side{opacity:0}.calm .bar>:not(.marks){opacity:.4}
 .w-top:focus-within,.w-top:hover,.side:hover{opacity:1!important}
 .bar{position:fixed;inset:auto 0 0;display:flex;justify-content:center;align-items:center;gap:2px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));background:var(--bg);z-index:2}
@@ -125,8 +140,8 @@ h1{font-size:20px}.home h1{padding:30px 0 30px}.cover h1{margin:22px 0 3px}.cove
 button{min-height:44px}input:not([type=radio],[type=range],[type=checkbox]),select,dialog textarea,.cards textarea{font-size:14px;min-height:44px}
 @supports (-webkit-touch-callout:none){input:not([type=radio],[type=range],[type=checkbox]),select,dialog textarea,.cards textarea{font-size:16px}}
 .resume strong{font-size:16px}.resume span{font-size:12.5px}.resume{padding-bottom:20px}
-.pile a,.chap a{padding:13px 0}.pile strong,.chap strong,.list strong,.cards summary{font-size:15px}
-.resume small,.pile small,.chap small,.list small,.cover p,.w-date,.cards h2,.colors legend,.colors label,.memo .quote,.memo .text,.count,button.text,button.chip{font-size:11.5px}
+.pile a,.chap a{padding:13px 0}.pile strong,.chap strong,.list strong,.cards summary strong{font-size:15px}.cards h2,.sheet-in .env h3{font-size:13px}.group .add,.cards summary span{font-size:12.5px}
+.resume small,.pile small,.chap small,.list small,.cover p,.w-date,.cards h2 small,.who small,.colors legend,.colors label,.memo .quote,.memo .text,.count,button.text,button.chip{font-size:11.5px}
 .list span,.back,.hint,.log,.imp p{font-size:12.5px}.pile strong::before{width:6px;height:6px;margin-right:11px}
 .tabs a{padding:12px 4px}
 input.w-title:not([type=radio]){font-size:20px;min-height:0;margin-top:22px}.w-date{margin-bottom:22px}

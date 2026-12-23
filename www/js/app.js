@@ -2,8 +2,9 @@ import * as S from './store.js';
 import * as D from './drive.js';
 import * as N from './native.js';
 import * as I from './inbox.js';
+import { versions, snapshot, beforeEdit } from './versions.js';
 import { toCards, toChapters, looksLikeSettings } from './importer.js';
-import { sentenceAt, paragraphAt, trim, moveMemos } from './text.js';
+import { sentenceAt, paragraphAt, trim, moveMemos, moveRange } from './text.js';
 
 const PREVIEW = /claude/i.test(location.hostname) || self !== top;
 const app = document.getElementById('app');
@@ -34,7 +35,7 @@ function h(tag, props = {}, ...kids) {
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
 const ICONS = {
   find: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
-  drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5'
+  up: 'M6 14.5l6-6 6 6', down: 'M6 9.5l6 6 6-6', close: 'M7 7l10 10M17 7L7 17', drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -132,7 +133,7 @@ function home() {
 function results(q) {
   const hit = [], l = q.toLowerCase();
   for (const { doc: d } of S.all()) {
-    if (d.deleted || d.type === 'story') continue;
+    if (d.deleted || d.type === 'story' || d.type === 'version') continue;
     const s = S.get(d.storyId);
     if (!s || s.deleted) continue;
     for (const src of [d.title, d.text, ...(d.memos || []).map(m => m.text)]) {
@@ -280,6 +281,7 @@ async function autoInbox() {
   if (D.ls.get('inboxDone') !== mark) {
     editor?.flush();
     const r = I.apply(b.text);
+    D.copyNow();
     if (r.ask) { if (!document.querySelector('dialog')) toast('받은함의 내용을 어느 작품에 넣을지 골라 주세요.', '열기', inboxSheet); return; }
     D.ls.set('inboxDone', mark);
     if (r.log.length) {
@@ -312,7 +314,7 @@ async function inboxSheet() {
     b.text && auto() && h('p', { className: 'hint' }, '20초쯤 뒤 자동으로 넣습니다. 바로 넣으려면 아래를 누르세요.'),
     b.text && btn('가져오기', () => { body.closest('dialog').close(); takeInbox(); }, 'main'),
     log.length && h('h3', {}, '최근에 넣은 내용'), log.length && h('ul', { className: 'log' }, log.slice(0, 8).map(x => h('li', {}, `${x.t}, ${new Date(x.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`))),
-    log.length && h('p', { className: 'hint' }, '바뀐 글의 고치기 전 내용은 휴지통에 있습니다.'),
+    log.length && h('p', { className: 'hint' }, '고치기 전 글은 그 글의 ⋯에서 이전 글 보기로 되돌릴 수 있습니다.'),
     h('h3', {}, 'AI에게 알려 줄 내용'), h('p', { className: 'hint' }, 'ChatGPT의 맞춤 설정이나 프로젝트 지침에 한 번만 붙여 두세요.'), h('p', {}, ask), btn('문장 복사', () => copy(ask)),
     h('a', { href: url, target: '_blank', rel: 'noopener', className: 'link', onclick: e => { if (N.kind === 'android') { e.preventDefault(); N.openUrl(url); } } }, '받은함 문서 열기')].filter(Boolean));
 }
@@ -391,6 +393,7 @@ function chapSheet(c, ch, i) {
   const d = sheet(c.title || '제목 없음', h('div', { className: 'stack' },
     h('p', { className: 'hint' }, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}개` : ''}`),
     i > 0 && btn('위로 옮기기', () => swap(i - 1)), i < ch.length - 1 && btn('아래로 옮기기', () => swap(i + 1)),
+    btn('이전 글 보기', () => { d.close(); history(c.id); }),
     btn('본문 복사', () => copy(c.text)),
     !PREVIEW && btn('TXT로 저장', () => save(`${c.title || '제목 없음'}.txt`, c.text)),
     btn('휴지통으로', () => { d.close(); drop(c); }, 'warn')));
@@ -409,6 +412,27 @@ function save(name, text) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+/* 이전 글: 지금 글과 다른 문단을 칠해 보여 주고 되돌린다 */
+function history(ref, after) {
+  editor?.flush();
+  const now = S.get(ref), list = versions(ref), stamp = t => new Date(t).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const d = sheet('이전 글', list.length ? h('ul', { className: 'vers' }, list.map(v => h('li', {}, h('button', { type: 'button', onclick: () => { d.close(); look(v); } },
+    h('span', {}, stamp(v.at)), h('small', {}, `${v.why}, ${num(count(v.text))}자`))))) : h('p', { className: 'hint' }, '아직 없습니다. 하루에 처음 고칠 때, 그리고 AI가 고치기 전에 자동으로 남습니다.'));
+  function look(v) {
+    const cur = new Set(now.text.split('\n').map(x => x.trim()));
+    let diff = 0;
+    const body = h('div', { className: 'old' }, v.text.split('\n').map(l => { const same = cur.has(l.trim()); same || diff++; return h('p', {}, same ? l || '\u200b' : h('mark', {}, l)); }));
+    const s = sheet(stamp(v.at), h('div', { className: 'stack' }, h('p', { className: 'hint' }, diff ? '칠해진 문단이 지금 글과 다릅니다.' : v.text === now.text ? '지금 글과 같습니다.' : '지금 글에는 이 뒤에 더 쓴 내용이 있습니다.'), body,
+      btn('이 글로 되돌리기', () => {
+        s.close();
+        const c = S.get(ref);
+        snapshot({ ...c, updated: Date.now() }, '되돌리기 전');
+        S.put({ ...c, text: v.text, ...(c.memos ? { memos: moveMemos(c.memos, c.text, v.text, v.text.length).map(m => { const o = m.start == null && v.memos?.find(x => x.id === m.id && x.start != null); return o ? { ...m, start: o.start, end: o.end, quote: o.quote } : m; }) } : {}) }, 'inbox');
+        soon(); after?.();
+        toast('되돌렸습니다. 되돌리기 전 글도 이전 글에 있습니다.');
+      }, 'main', { disabled: v.text === now.text }), btn('이 글 복사', () => copy(v.text))));
+  }
+}
 /* 설정 카드: 작품 화면과 글쓰기 화면에서 같이 쓴다 */
 function cards(storyId) {
   const box = h('div', { className: 'cards' });
@@ -416,23 +440,28 @@ function cards(storyId) {
     const list = S.list('card', storyId);
     box.replaceChildren(...Object.keys(KINDS).map(kind => {
       const own = list.filter(c => c.kind === kind);
-      return h('section', {}, h('header', {}, h('h2', {}, kind), btn('추가', () => {
-        const c = S.put({ id: S.uid(), type: 'card', storyId, kind, title: '', text: KINDS[kind], created: Date.now(), order: (list.at(-1)?.order || 0) + 1 });
-        draw(c.id);
-        box.querySelector(`[data-id="${c.id}"] input`).focus();
-      }, 'text', { 'aria-label': kind + ' 추가' })), own.map(c => card(c, c.id === openId)));
+      return h('section', {}, h('h2', {}, kind, own.length > 0 && h('small', {}, `${own.length}`)), h('div', { className: 'group' }, own.map(c => card(c, c.id === openId)),
+        btn(`${kind} 추가`, () => {
+          const c = S.put({ id: S.uid(), type: 'card', storyId, kind, title: '', text: KINDS[kind], created: Date.now(), order: (list.at(-1)?.order || 0) + 1 });
+          draw(c.id);
+          box.querySelector(`[data-id="${c.id}"] input`).focus();
+        }, 'add')));
     }));
   }
+  // 접었을 때 보이는 한 줄: 비어 있는 칸(나이: )은 빼고 앞부분만
+  const brief = t => t.split('\n').map(x => x.replace(/^\s*- /, '').trim()).filter(x => x && !/[:：]$/.test(x)).join(', ').slice(0, 80) || '내용 없음';
   function card(c, open) {
     const set = p => { S.put({ ...S.get(c.id), ...p }); soon(); };
-    const name = h('span', {}, c.title || '이름 없음');
-    const text = h('textarea', { value: c.text, rows: 3, 'aria-label': '내용', placeholder: '설정 내용', oninput: e => { set({ text: e.target.value }); grow(e.target); } });
-    return h('details', { open, 'data-id': c.id, ontoggle: e => e.target.open && grow(text) }, h('summary', {}, name),
-      h('input', { value: c.title, placeholder: '이름', 'aria-label': '이름', oninput: e => { set({ title: e.target.value }); name.textContent = e.target.value || '이름 없음'; } }),
-      text, btn('휴지통으로', () => {
-        S.put({ ...S.get(c.id), deleted: true }); soon(); draw();
-        toast('설정을 휴지통으로 옮겼습니다.', '되돌리기', () => { S.put({ ...S.get(c.id), deleted: false }); soon(); draw(); });
-      }, 'text'));
+    const name = h('strong', {}, c.title || '이름 없음'), line = h('span', {}, brief(c.text));
+    const text = h('textarea', { value: c.text, rows: 3, placeholder: '설정 내용', oninput: e => { set({ text: e.target.value }); line.textContent = brief(e.target.value); grow(e.target); } });
+    return h('details', { open, 'data-id': c.id, ontoggle: e => e.target.open && grow(text) }, h('summary', {}, h('div', {}, name, line), icon('down')),
+      h('div', { className: 'fields' },
+        h('label', {}, '이름', h('input', { value: c.title, placeholder: '이름', oninput: e => { set({ title: e.target.value }); name.textContent = e.target.value || '이름 없음'; } })),
+        h('label', {}, '내용', text),
+        h('div', { className: 'row' }, versions(c.id).length > 0 && btn('이전 내용 보기', () => history(c.id, () => draw(c.id)), 'text'), h('span', { className: 'sp' }), btn('휴지통으로', () => {
+          S.put({ ...S.get(c.id), deleted: true }); soon(); draw();
+          toast('설정을 휴지통으로 옮겼습니다.', '되돌리기', () => { S.put({ ...S.get(c.id), deleted: false }); soon(); draw(); });
+        }, 'text warn'))));
   }
   draw();
   return box;
@@ -445,7 +474,7 @@ function write(id) {
   if (!c || c.deleted) return go('');
   const s = S.get(c.storyId);
   for (const [k, v] of Object.entries(tint(s))) document.documentElement.style.setProperty(k, v);
-  let text = c.text, memos = c.memos, timer, composing = false, active = null, pending = false;
+  let text = c.text, memos = c.memos, timer, composing = false, active = null, pending = false, saved = false, left = false, hits = [], at = -1, find = null;
   const cardEls = new Map();
 
   const title = h('input', { className: 'w-title', value: c.title, placeholder: '제목', 'aria-label': '글 제목', oninput: later,
@@ -488,6 +517,7 @@ function write(id) {
     clearTimeout(timer);
     if (!pending) return;
     pending = false;
+    if (!saved && text !== S.get(id).text) { saved = true; beforeEdit(S.get(id)); }
     c = S.put({ ...S.get(id), title: title.value, text, memos });
     const st = S.get(c.storyId);
     if (st && Date.now() - st.touched > 6e5) S.put({ ...st, touched: Date.now() });
@@ -495,11 +525,14 @@ function write(id) {
   }
   function paint() {
     const live = memos.filter(m => m.start != null);
-    const cuts = [...new Set([0, text.length, ...live.flatMap(m => [m.start, m.end])])].sort((a, b) => a - b);
+    const cuts = [...new Set([0, text.length, ...live.flatMap(m => [m.start, m.end]), ...hits.flat()])].sort((a, b) => a - b);
     const kids = [];
+    let k = 0;
     for (let i = 0; i < cuts.length - 1; i++) {
       const [a, b] = [cuts[i], cuts[i + 1]], on = live.filter(m => m.start <= a && m.end >= b);
-      kids.push(on.length ? h('mark', { className: on.some(m => m.id === active) ? 'on' : '', 'data-ids': on.map(m => m.id).join(' ') }, text.slice(a, b)) : text.slice(a, b));
+      while (k < hits.length && hits[k][1] <= a) k++;
+      const hit = k < hits.length && hits[k][0] <= a;
+      kids.push(on.length || hit ? h('mark', { className: [on.some(m => m.id === active) && 'on', !on.length && 'plain', hit && 'hit', hit && k === at && 'now'].filter(Boolean).join(' '), 'data-ids': on.map(m => m.id).join(' ') }, text.slice(a, b)) : text.slice(a, b));
     }
     mirror.replaceChildren(...kids, '\u200b');
     total.textContent = num(count(text)) + '자';
@@ -528,7 +561,7 @@ function write(id) {
     memos = memos.filter(m => m.id !== mid);
     later(); paint();
     document.querySelector(`dialog [data-m="${mid}"]`)?.remove();
-    if (!quiet) toast('메모를 지웠습니다.', '되돌리기', () => { memos = moveMemos([...memos, { ...gone, start: null, end: null, last: gone.start ?? 0 }], text, text); later(); paint(); });
+    if (!quiet) toast('메모를 지웠습니다.', '되돌리기', () => { if (left) return; memos = moveMemos([...memos, { ...gone, start: null, end: null, last: gone.start ?? 0 }], text, text); later(); paint(); });
   }
   function place() {
     if (!wide.matches) { margin.replaceChildren(); cardEls.clear(); return; }
@@ -579,11 +612,80 @@ function write(id) {
     ta.setSelectionRange(m.end, m.end);
     mirror.querySelector(`[data-ids~="${mid}"]`)?.scrollIntoView({ block: 'center' });
   }
+  /* 찾기와 바꾸기 */
+  function openFind() {
+    if (find) return find.q.focus();
+    const on = f => ({ onkeydown: e => { if (e.isComposing) return; if (e.key === 'Enter') { e.preventDefault(); f(e.shiftKey ? -1 : 1); } } });
+    const q = h('input', { id: 'fd-q', placeholder: '찾을 말', 'aria-label': '찾을 말', autocomplete: 'off', value: text.slice(ta.selectionStart, ta.selectionEnd).split('\n')[0].slice(0, 60), oninput: () => { search(true); paint(); show(); }, ...on(step) });
+    const to = h('input', { id: 'fd-to', placeholder: '바꿀 말', 'aria-label': '바꿀 말', autocomplete: 'off', ...on(() => swap()) });
+    const n = h('span', { className: 'count', role: 'status' });
+    const one = btn('바꾸기', swap), all = btn('모두 바꾸기', swapAll);
+    const el = h('div', { className: 'find', role: 'search' },
+      h('div', { className: 'row' }, q, n, ibtn('up', '이전', () => step(-1)), ibtn('down', '다음', () => step(1)), ibtn('close', '찾기 닫기', closeFind)),
+      h('div', { className: 'row' }, to, one, all));
+    find = { el, q, to, n, one, all };
+    app.firstElementChild.classList.add('finding');
+    app.firstElementChild.prepend(el);
+    search(true); paint(); show();
+    q.focus(); q.select();
+  }
+  function closeFind() {
+    if (!find) return false;
+    find.el.remove(); find = null; hits = []; at = -1;
+    app.firstElementChild.classList.remove('finding');
+    paint();
+    return true;
+  }
+  function search(reset) {
+    const w = find.q.value, pos = at >= 0 && hits[at] ? hits[at][0] : ta.selectionStart;
+    hits = [];
+    if (w) { const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); for (const m of text.matchAll(re)) hits.push([m.index, m.index + m[0].length]); }
+    at = hits.length ? Math.max(0, hits.findIndex(x => x[0] >= (reset ? ta.selectionStart : pos))) : -1;
+    label();
+  }
+  function label() {
+    find.n.textContent = find.q.value ? hits.length ? `${at + 1}/${hits.length}` : '없음' : '';
+    find.one.disabled = find.all.disabled = !hits.length;
+  }
+  const show = () => mirror.querySelector('.now')?.scrollIntoView({ block: 'center' });
+  function step(d) { if (!hits.length) return; at = (at + d + hits.length) % hits.length; label(); paint(); show(); }
+  function swap() {
+    if (at < 0) return;
+    const [a, b] = hits[at], w = find.to.value, back = document.activeElement;
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(a, b);
+    if (!document.execCommand(w ? 'insertText' : 'delete', false, w)) { ta.setRangeText(w, a, b, 'end'); ta.dispatchEvent(new Event('input', { bubbles: true })); }
+    const next = hits.findIndex(x => x[0] >= a + w.length);
+    at = hits.length ? Math.max(0, next) : -1;
+    label(); paint(); show();
+    back?.focus({ preventScroll: true });
+  }
+  function swapAll() {
+    const old = { text, memos }, w = find.to.value, n = hits.length;
+    if (!n) return;
+    flush();
+    snapshot({ ...S.get(id), updated: Date.now() }, '모두 바꾸기 전');
+    let t = '', from = 0;
+    for (const [a, b] of hits) { t += text.slice(from, a) + w; from = b; }
+    t += text.slice(from);
+    // 메모는 뒤에서부터 한 곳씩 따라 옮긴다
+    const moved = memos.map(m => {
+      let r = m.start == null ? null : [m.start, m.end];
+      for (let i = n - 1; r && i >= 0; i--) r = moveRange(r, { p: hits[i][0], oldEnd: hits[i][1], newEnd: hits[i][0] + w.length });
+      return r ? { ...m, start: r[0], end: r[1], quote: t.slice(...r) } : m.start == null ? m : { ...m, start: null, end: null, last: m.start };
+    });
+    const set = s => { text = ta.value = s.text; memos = s.memos; if (find) search(true); later(); paint(); };
+    set({ text: t, memos: moved });
+    toast(`${n}곳을 바꿨습니다.`, '되돌리기', () => left ? toast('이 글의 이전 글 보기에서 되돌릴 수 있습니다.') : set(old));
+  }
+  const onKey = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); } else if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog')) closeFind(); };
+  document.addEventListener('keydown', onKey);
   ta.addEventListener('compositionstart', () => (composing = true));
   ta.addEventListener('compositionend', () => (composing = false));
   ta.addEventListener('input', () => {
     memos = moveMemos(memos, text, ta.value, ta.selectionEnd);
     text = ta.value;
+    if (find) search(false);
     paint(); later();
     calm(true); clearTimeout(calmTimer); calmTimer = setTimeout(() => calm(false), 2500);
   });
@@ -604,28 +706,32 @@ function write(id) {
   vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
-    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, s?.title || '목록')), h('span', { className: 'sp' }), chip(), ibtn('text', '글자 모양', viewSheet)),
+    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, s?.title || '목록')), h('span', { className: 'sp' }), chip(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
+      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), btn('본문 복사', () => { copy(text); m.close(); })));
+    })),
     chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
   paint();
   document.fonts?.ready.then(place);
   if (!text && !title.value) title.focus();
 
   editor = {
-    id, flush,
+    id, flush, closeFind,
     remote() {
       const d = S.get(id);
       if (!d || d.deleted) { pending = false; return go('s-' + c.storyId); }
       if (pending || composing || (d.text === text && d.title === title.value && JSON.stringify(d.memos) === JSON.stringify(memos))) return;
-      const at = ta.selectionStart;
+      const pos = ta.selectionStart;
       c = d; text = d.text; memos = d.memos;
       title.value = d.title; ta.value = text;
-      if (document.activeElement === ta) ta.setSelectionRange(at, at);
+      if (find) search(false);
+      if (document.activeElement === ta) ta.setSelectionRange(pos, pos);
       paint();
     },
     close() {
       memos.some(m => !m.text.trim()) && (memos = memos.filter(m => m.text.trim()), pending = true);
-      flush(); ro.disconnect();
+      flush(); left = true; ro.disconnect();
       document.removeEventListener('selectionchange', onSel);
+      document.removeEventListener('keydown', onKey);
       vv?.removeEventListener('resize', lift); vv?.removeEventListener('scroll', lift);
       editor = null;
     }
@@ -650,7 +756,7 @@ function envSheet() {
   const drive = PREVIEW
     ? h('p', { className: 'hint' }, '이 미리보기에서는 구글드라이브에 연결할 수 없고, 글은 지금 보고 있는 브라우저에만 저장됩니다. 받은 파일을 내 주소에 올리면 연결할 수 있습니다.')
     : ['ready', 'syncing', 'expired', 'offline', 'error'].includes(s.status) && s.status !== 'off'
-      ? h('div', { className: 'stack' }, h('p', {}, `${s.email || '구글 계정'}, ${chipText()}`), s.note && h('p', { className: 'hint' }, s.note),
+      ? h('div', { className: 'stack' }, h('p', { className: 'who' }, h('strong', {}, s.email || '구글 계정'), h('small', {}, chipText())), s.note && h('p', { className: 'hint' }, s.note),
           s.status === 'expired' ? btn('다시 연결', () => D.connect(), 'main') : btn('지금 맞추기', () => D.sync()),
           btn('이 기기에서 연결 끊기', () => { D.disconnect(); d.close(); toast('연결을 끊었습니다. 글은 이 기기에도 드라이브에도 남아 있습니다.'); }))
       : N.isApp ? h('div', { className: 'stack' }, s.note && h('p', { className: 'hint' }, s.note), btn('구글드라이브 연결', () => { d.close(); D.connect(); }, 'main'))
@@ -659,11 +765,11 @@ function envSheet() {
           h('div', { className: 'row' }, h('code', {}, D.redirectUri()), btn('주소 복사', () => copy(D.redirectUri()))),
           btn('구글드라이브 연결', () => { D.ls.set('client', cid.value.trim() || null); if (!D.connect()) toast('클라이언트 ID를 먼저 넣어 주세요.'); }, 'main'));
   const file = h('input', { type: 'file', id: 'restore', accept: '.json,application/json', onchange: restore });
-  const d = sheet('환경', h('div', {}, h('h3', {}, '구글드라이브'), drive, h('h3', {}, '글자 모양'), viewControls(),
-    h('h3', {}, '백업'), h('div', { className: 'stack' },
+  const d = sheet('환경', h('div', { className: 'env' }, h('h3', {}, '구글드라이브'), h('div', { className: 'group' }, drive), h('h3', {}, '글자 모양'), h('div', { className: 'group' }, viewControls()),
+    h('h3', {}, '백업'), h('div', { className: 'group stack' },
       !PREVIEW && btn('전체 백업 파일 저장', () => save(`여백 백업 ${new Date().toLocaleDateString('sv')}.json`, JSON.stringify({ app: 'yeobaek', docs: S.all().map(r => r.doc).filter(x => !x.purged) }))),
       h('label', {}, '백업 파일 불러오기', file), h('p', { className: 'hint' }, '이미 있는 글은 백업 쪽이 더 최신일 때만 바뀝니다.')),
-    N.isApp && h('h3', {}, '앱 버전'), N.isApp && h('div', { className: 'row' }, h('span', { className: 'sp' }, N.info.version), btn('업데이트 확인', () => update(true)))));
+    N.isApp && h('h3', {}, '앱 버전'), N.isApp && h('div', { className: 'group row' }, h('span', { className: 'sp' }, N.info.version), btn('업데이트 확인', () => update(true)))));
   async function restore() {
     try {
       const b = JSON.parse(await file.files[0].text());
@@ -792,6 +898,7 @@ if (N.isApp) {
   self.yeobaekBack = () => {
     const d = [...document.querySelectorAll('dialog')].pop();
     if (d) { d.close(); return true; }
+    if (editor?.closeFind()) return true;
     const h = location.hash;
     if (h.startsWith('#c-') && editor) { const s = S.get(editor.id)?.storyId; go(s ? 's-' + s : ''); return true; }
     if (h.length > 1) { go(''); return true; }
