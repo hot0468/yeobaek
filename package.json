@@ -1,0 +1,17 @@
+{
+  "name": "yeobaek-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare-app": "node tools/prepare.mjs",
+    "make-key": "node tools/make-key.mjs"
+  },
+  "dependencies": {
+    "@fontsource/gowun-batang": "^5.3.1",
+    "@fontsource/gowun-dodum": "^5.3.1",
+    "@fontsource/hahmlet": "^5.3.1",
+    "@fontsource/ibm-plex-sans-kr": "^5.3.1",
+    "@fontsource/nanum-myeongjo": "^5.3.1",
+    "@fontsource/noto-serif-kr": "^5.3.2"
+  }
+}

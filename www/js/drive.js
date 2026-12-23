@@ -1,0 +1,213 @@
+// 구글 로그인과 드라이브 동기화. 권한은 drive.file: 이 앱이 만든 파일만 볼 수 있다.
+import * as S from './store.js';
+import * as N from './native.js';
+
+const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const API = 'https://www.googleapis.com/drive/v3/files';
+const UP = 'https://www.googleapis.com/upload/drive/v3/files';
+const FOLDER = '여백';
+const ls = {
+  get: k => { try { return JSON.parse(localStorage.getItem('yb.' + k)); } catch { return null; } },
+  set: (k, v) => { try { v == null ? localStorage.removeItem('yb.' + k) : localStorage.setItem('yb.' + k, JSON.stringify(v)); } catch {} }
+};
+export { ls };
+
+export const clientId = () => self.YEOBAEK_CLIENT_ID || ls.get('client') || '';
+export const redirectUri = () => location.origin + location.pathname;
+const token = () => { const t = ls.get('token'); return t && t.exp > Date.now() + 60000 ? t.value : null; };
+
+let status = 'off', note = '', listener = () => {};
+export const onStatus = f => (listener = f);
+export const state = () => ({ status, note, email: ls.get('email') });
+const set = (s, n = '') => { status = s; note = n; listener(state()); };
+
+/* 로그인: 페이지 이동 방식이라 팝업 차단에 걸리지 않는다 */
+export function connect(silent) {
+  if (N.isApp) return connectApp();
+  const id = clientId();
+  if (!id) return false;
+  const st = S.uid() + S.uid();
+  sessionStorage.setItem('yb.state', JSON.stringify({ st, hash: location.hash }));
+  if (silent) sessionStorage.setItem('yb.tried', '1');
+  const q = new URLSearchParams({
+    client_id: id, redirect_uri: redirectUri(), response_type: 'token', scope: SCOPE, state: st,
+    ...(silent ? { prompt: 'none' } : {}), ...(ls.get('email') ? { login_hint: ls.get('email') } : {})
+  });
+  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
+  return true;
+}
+
+async function connectApp() {
+  if (status === 'connecting') return;
+  set('connecting');
+  try {
+    if (!await N.login(true)) return set(ls.get('linked') ? 'expired' : 'off', '로그인을 마치지 못했습니다. 다시 시도해 주세요.');
+    ls.set('linked', true);
+    set('ready');
+    await sync();
+  } catch (e) { set(ls.get('linked') ? 'expired' : 'off', e?.message || '로그인하지 못했습니다.'); }
+}
+
+export function finishLogin() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has('state') || !(h.has('access_token') || h.has('error'))) return null;
+  let saved = {};
+  try { saved = JSON.parse(sessionStorage.getItem('yb.state')) || {}; sessionStorage.removeItem('yb.state'); } catch {}
+  history.replaceState(null, '', location.pathname + (saved.hash || ''));
+  if (h.get('state') !== saved.st) return 'bad';
+  if (h.has('error')) return h.get('error');
+  ls.set('token', { value: h.get('access_token'), exp: Date.now() + (+h.get('expires_in') || 3600) * 1000 });
+  ls.set('linked', true);
+  sessionStorage.removeItem('yb.tried');
+  return 'ok';
+}
+
+export function start() {
+  if (N.isApp) { set(ls.get('linked') ? 'ready' : 'off'); return sync(); }
+  if (token()) { set('ready'); return sync(); }
+  set(ls.get('linked') ? 'expired' : 'off');
+}
+// 로그인이 풀렸으면 화면 이동 한 번으로 조용히 다시 잇는다(글쓰기 중에는 호출하지 않는다)
+export function renew() {
+  if (N.isApp) return false;
+  if (!clientId() || !ls.get('linked') || token() || !navigator.onLine) return false;
+  try { if (sessionStorage.getItem('yb.tried')) return false; } catch { return false; }
+  return connect(true);
+}
+export function disconnect() {
+  ['token', 'linked', 'email'].forEach(k => ls.set(k, null));
+  if (N.isApp) N.logout();
+  set('off');
+}
+
+async function call(url, opt = {}) {
+  let r;
+  if (N.isApp) r = await N.request(url, opt);
+  else {
+    const t = token();
+    if (!t) throw Object.assign(Error('login'), { code: 401 });
+    r = await fetch(url, { ...opt, headers: { ...opt.headers, Authorization: 'Bearer ' + t } });
+  }
+  if (!r.ok) throw Object.assign(Error('Drive ' + r.status), { code: r.status, body: await r.text().catch(() => '') });
+  return r;
+}
+const json = async (u, o) => (await call(u, o)).json();
+
+async function listFiles() {
+  const out = [];
+  let page = '';
+  do {
+    const q = new URLSearchParams({
+      q: "trashed=false and properties has { key='app' and value='yeobaek' }", pageSize: '1000',
+      fields: 'nextPageToken,files(id,mimeType,md5Checksum,modifiedTime,properties)', ...(page && { pageToken: page })
+    });
+    const r = await json(API + '?' + q);
+    out.push(...r.files);
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+const download = async id => (await call(`${API}/${id}?alt=media`)).json();
+
+async function upload(doc, fileId, folder) {
+  const kind = { story: '작품', chapter: '글', card: '설정' }[doc.type];
+  const meta = { name: `${kind} ${doc.title || '제목 없음'}.json`, mimeType: 'application/json' };
+  if (!fileId) Object.assign(meta, { parents: [folder], properties: { app: 'yeobaek', docId: doc.id } });
+  const b = 'yb' + S.uid();
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(doc)}\r\n--${b}--`;
+  return json(`${UP}${fileId ? '/' + fileId : ''}?uploadType=multipart&fields=id,md5Checksum`,
+    { method: fileId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+}
+
+// 두 기기에서 같은 문서를 고쳤을 때. 어느 쪽 글도 버리지 않는다.
+export function reconcile(L, R) {
+  if (JSON.stringify(L) === JSON.stringify(R)) return { same: true };
+  if (L.deleted && !R.deleted) return { take: R };
+  if (R.deleted) return { keep: L };
+  if (L.type === 'story') return R.updated > L.updated ? { take: R } : { keep: L };
+  if (L.title === R.title && L.text === R.text) {
+    if (L.type === 'card') return { keep: L };
+    const ids = new Set(L.memos.map(m => m.id));
+    return { keep: { ...L, memos: [...L.memos, ...R.memos.filter(m => !ids.has(m.id))] } };
+  }
+  return { keep: L, copy: { ...R, id: S.uid(), order: R.order + 0.001, title: (R.title || '제목 없음') + ' (다른 기기에서 쓴 사본)' } };
+}
+
+async function pool(items, fn) {
+  const q = [...items];
+  await Promise.all([1, 2, 3, 4].map(async () => { while (q.length) await fn(q.shift()); }));
+}
+
+let busy = false, again = false, copies = [];
+export const takeCopies = () => copies.splice(0);
+export async function sync() {
+  if (busy) { again = true; return; }
+  if (!ls.get('linked')) return;
+  if (!N.isApp && !token()) return set('expired');
+  if (!navigator.onLine) return set('offline');
+  busy = true; again = false;
+  set('syncing');
+  try {
+    if (!ls.get('email')) {
+      const me = await json('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)');
+      ls.set('email', me.user?.emailAddress);
+    }
+    const files = await listFiles();
+    let folder = files.find(f => f.mimeType.endsWith('.folder'))?.id;
+    const byDoc = new Map();
+    for (const f of files) {
+      const id = f.properties?.docId, o = byDoc.get(id);
+      if (id && (!o || f.modifiedTime > o.modifiedTime)) byDoc.set(id, f);
+    }
+    const pull = (id, f, doc, seen) => {
+      const now = S.rec(id);
+      if ((now?.rev ?? -1) !== seen) { again = true; return; }     // 받는 사이 글을 더 썼다
+      const rev = (now?.rev || 0) + 1;
+      S.save({ id, doc, rev, synced: rev, md5: f.md5Checksum, fileId: f.id }, 'drive');
+    };
+    const push = async (id, f) => {
+      const r = S.rec(id), rev = r.rev;
+      if (f) {
+        const cur = await json(`${API}/${f.id}?fields=md5Checksum`);
+        if (cur.md5Checksum !== f.md5Checksum) { again = true; return; }  // 방금 다른 기기가 저장했다
+      }
+      const up = await upload(r.doc, f?.id, folder);
+      S.save({ ...S.rec(id), synced: rev, md5: up.md5Checksum, fileId: up.id }, 'sync');
+    };
+    await pool(byDoc, async ([id, f]) => {
+      const r = S.rec(id), seen = r?.rev ?? -1;
+      const changed = !r || r.md5 !== f.md5Checksum;
+      if (!changed) { if (S.dirty(r)) await push(id, f); return; }
+      const R = await download(f.id);
+      const cur = S.rec(id);
+      if (!cur || !S.dirty(cur)) return pull(id, f, R, seen);
+      const v = reconcile(cur.doc, R);
+      if (v.same) return S.save({ ...cur, synced: cur.rev, md5: f.md5Checksum, fileId: f.id }, 'sync');
+      if (v.take) return pull(id, f, v.take, cur.rev);
+      if (v.copy) { S.put(v.copy); copies.push(v.copy.title); again = true; }
+      if (v.keep !== cur.doc) S.save({ ...cur, doc: v.keep, rev: cur.rev + 1 }, 'drive');
+      await push(id, f);
+    });
+    const fresh = S.all().filter(r => !byDoc.has(r.id) && (S.dirty(r) || r.fileId));
+    if (fresh.length && !folder) {
+      folder = (await json(API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder', properties: { app: 'yeobaek' } }) })).id;
+    }
+    await pool(fresh, r => push(r.id));
+    ls.set('last', Date.now());
+    set('ready');
+  } catch (e) {
+    if (e.code === 401) { ls.set('token', null); set('expired'); }
+    else if (e.code === 403 && /accessNotConfigured|SERVICE_DISABLED/.test(e.body)) set('error', '구글 클라우드에서 Google Drive API를 켜 주세요.');
+    else if (e.code === 403 && /storageQuota/.test(e.body)) set('error', '구글드라이브 용량이 가득 찼습니다.');
+    else set(navigator.onLine ? 'error' : 'offline', '드라이브에 저장하지 못했습니다. 글은 이 기기에 있고, 1분 안에 다시 시도합니다.');
+    again = false;
+  } finally { busy = false; }
+  if (again) setTimeout(sync, 1500);
+}
+
+// 앱을 닫기 전에: 진행 중인 저장까지 기다린다
+export async function settle() {
+  while (busy) await new Promise(r => setTimeout(r, 80));
+  await sync();
+}

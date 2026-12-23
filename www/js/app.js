@@ -1,0 +1,551 @@
+import * as S from './store.js';
+import * as D from './drive.js';
+import * as N from './native.js';
+import { sentenceAt, paragraphAt, trim, moveMemos } from './text.js';
+
+const PREVIEW = /claude/i.test(location.hostname) || self !== top;
+const app = document.getElementById('app');
+const wide = matchMedia('(min-width:1080px)');
+const COLORS = { 쪽: '#26407c', 연지: '#a8324a', 치자: '#e2a72e', 쑥: '#57704f', 먹: '#3a3d42', 가지: '#5a3a6e', 하늘: '#8db8d8', 살구: '#eba58c' };
+const LIGHT = ['치자', '하늘', '살구'];
+const KINDS = {
+  인물: '나이: \n외모: \n성격: \n말투: \n관계: ', 장소: '', 세계관: '', 줄거리: '', 기타: ''
+};
+const FONTS = { 고운바탕: '"Gowun Batang"', 나눔명조: '"Nanum Myeongjo"', 본명조: '"Noto Serif KR"', 고운돋움: '"Gowun Dodum"', 플렉스산스: '"IBM Plex Sans KR"' };
+const prefs = { font: '고운바탕', size: 18, line: 1.9, width: 640, mode: 'auto', ...D.ls.get('prefs') };
+
+/* 작은 도구들 */
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'style') for (const [a, b] of Object.entries(v)) e.style.setProperty(a, b);
+    else if (k in e && k !== 'list' && k !== 'form') e[k] = v;
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat().filter(x => x != null && x !== false));
+  return e;
+}
+const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
+const count = t => (t || '').replace(/\n/g, '').length;
+const num = n => n.toLocaleString('ko-KR');
+const when = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
+const go = x => { location.hash = x; };
+const tint = s => ({ '--c': COLORS[s?.color] || COLORS.쪽, '--on': LIGHT.includes(s?.color) ? '#1c1d21' : '#fff' });
+function grow(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
+
+let toastTimer;
+function toast(msg, label, act) {
+  const t = document.getElementById('toast');
+  t.replaceChildren(h('span', {}, msg), label ? btn(label, () => { t.hidden = true; act(); }) : '');
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), label ? 7000 : 3500);
+}
+
+function sheet(title, body, onclose) {
+  const d = h('dialog', { 'aria-label': title },
+    h('div', { className: 'sheet-in' },
+      h('header', {}, h('h2', {}, title), btn('닫기', () => d.close(), 'text')),
+      body));
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.addEventListener('close', () => { document.activeElement?.blur?.(); onclose?.(); d.remove(); });
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+
+function applyPrefs() {
+  const r = document.documentElement;
+  r.style.setProperty('--write', FONTS[prefs.font] + ', serif');
+  r.style.setProperty('--size', prefs.size + 'px');
+  r.style.setProperty('--line', prefs.line);
+  r.style.setProperty('--width', prefs.width + 'px');
+  N.theme(prefs.mode);
+  prefs.mode === 'auto' ? delete r.dataset.mode : (r.dataset.mode = prefs.mode);
+  D.ls.set('prefs', prefs);
+}
+
+/* 동기화 표시 */
+function chipText() {
+  if (PREVIEW) return '미리보기';
+  const s = D.state().status;
+  return { off: '드라이브 연결', expired: '드라이브 다시 연결', connecting: '로그인 중', syncing: '저장 중', ready: '드라이브에 저장됨', offline: '오프라인, 기기에 저장됨', error: '드라이브 저장 실패' }[s];
+}
+const chip = () => btn(chipText(), () => {
+  const s = D.state();
+  if (s.status === 'expired') { editor?.flush(); D.connect(); }
+  else if (s.status === 'ready') D.sync();
+  else if (N.isApp && s.status === 'off') D.connect();
+  else envSheet();
+}, 'chip', { id: 'chip' });
+let lastNote = '';
+D.onStatus(({ status, note }) => {
+  if (N.isApp && note && note !== lastNote && status !== 'error') toast(note);
+  lastNote = note;
+  const c = document.getElementById('chip');
+  if (c) c.textContent = chipText();
+  const made = D.takeCopies();
+  if (made.length) toast('다른 기기에서도 같은 글을 고쳤어요. 그쪽 글은 사본으로 남겨 두었습니다.');
+});
+let syncTimer;
+const soon = () => { clearTimeout(syncTimer); syncTimer = setTimeout(() => { editor?.flush(); D.sync(); }, 4000); };
+
+/* 첫 화면: 쌓아 둔 책. 많이 쓸수록 책이 두꺼워진다 */
+function home() {
+  const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾기', oninput: draw });
+  const out = h('div');
+  function draw() {
+    const q = find.value.trim();
+    if (q) return out.replaceChildren(results(q));
+    const st = S.list('story');
+    out.replaceChildren(st.length ? h('ul', { className: 'pile' }, st.map(s => {
+      const ch = S.list('chapter', s.id), n = ch.reduce((a, c) => a + count(c.text), 0);
+      return h('li', {}, h('a', { href: '#s-' + s.id, style: { ...tint(s), '--thick': Math.round(76 + Math.min(110, Math.sqrt(n) * .55)) + 'px' } },
+        h('strong', {}, s.title || '제목 없음'),
+        h('span', {}, `${ch.length}편, ${num(n)}자`)));
+    })) : h('p', { className: 'empty' }, '아직 작품이 없습니다. 새 작품을 만들면 여기에 책으로 쌓입니다.'));
+  }
+  draw();
+  app.replaceChildren(h('main', { className: 'page' },
+    h('header', { className: 'top' }, h('h1', {}, '여백'), chip()),
+    find, out,
+    h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'), btn('환경', envSheet), btn('휴지통', trashSheet))));
+}
+function results(q) {
+  const hit = [], l = q.toLowerCase();
+  for (const { doc: d } of S.all()) {
+    if (d.deleted || d.type === 'story') continue;
+    const s = S.get(d.storyId);
+    if (!s || s.deleted) continue;
+    for (const src of [d.title, d.text, ...(d.memos || []).map(m => m.text)]) {
+      const i = (src || '').toLowerCase().indexOf(l);
+      if (i < 0) continue;
+      hit.push(h('li', {}, h('a', { href: d.type === 'chapter' ? '#c-' + d.id : '#k-' + s.id, style: tint(s) },
+        h('strong', {}, d.title || '제목 없음'), h('span', {}, src.slice(Math.max(0, i - 20), i + 60)), h('small', {}, s.title))));
+      break;
+    }
+  }
+  return hit.length ? h('ul', { className: 'list' }, hit) : h('p', { className: 'empty' }, `'${q}'이(가) 들어간 글이 없습니다.`);
+}
+
+function storySheet(s) {
+  const title = h('input', { id: 'st-title', value: s?.title || '', placeholder: '작품 제목', 'aria-label': '작품 제목' });
+  let color = s?.color || Object.keys(COLORS)[S.list('story').length % 8];
+  const form = h('form', { onsubmit: e => {
+    e.preventDefault();
+    const doc = S.put({ id: S.uid(), type: 'story', created: Date.now(), touched: Date.now(), ...s, title: title.value.trim(), color });
+    d.close(); soon();
+    s ? route() : go('s-' + doc.id);
+  } }, title,
+    h('fieldset', { className: 'colors' }, h('legend', {}, '표지 색'), Object.entries(COLORS).map(([k, v]) =>
+      h('label', { style: { '--c': v } }, h('input', { type: 'radio', name: 'color', checked: k === color, onchange: () => (color = k) }), h('i'), k))),
+    h('button', { className: 'main' }, s ? '저장' : '작품 만들기'));
+  const d = sheet(s ? '작품 정보' : '새 작품', form);
+  title.focus();
+}
+
+/* 작품 화면 */
+function story(id, tab) {
+  const s = S.get(id);
+  if (!s || s.deleted) return go('');
+  const ch = S.list('chapter', id);
+  const body = tab === 'k' ? cards(id) : ch.length
+    ? h('ol', { className: 'list' }, ch.map((c, i) => h('li', { className: 'chap' },
+        h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'),
+          h('span', {}, c.text.trim().slice(0, 80) || '빈 글'),
+          h('small', {}, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}` : ''}, ${when(c.updated)}`)),
+        btn('관리', () => chapSheet(c, ch, i), 'text', { 'aria-label': `${c.title || '제목 없음'} 관리` }))))
+    : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
+  app.replaceChildren(h('main', { className: 'page', style: tint(s) },
+    h('div', { className: 'cover' },
+      h('div', { className: 'row' }, h('a', { href: '#' }, '책장'), h('span', { className: 'sp' }), chip()),
+      h('h1', {}, s.title || '제목 없음'),
+      h('div', { className: 'row' }, btn('작품 정보', () => storySheet(s)), btn('내보내기', () => exportSheet(s, ch)), btn('휴지통으로', () => drop(s, '')))),
+    h('nav', { className: 'tabs' },
+      h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글'),
+      h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정')),
+    body,
+    tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
+      const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
+      go('c-' + c.id);
+    }, 'main'))));
+}
+function drop(doc, to) {
+  S.put({ ...doc, deleted: true });
+  soon();
+  to != null && go(to);
+  if (to == null || location.hash.slice(1) === to) route();
+  toast(`'${doc.title || '제목 없음'}'을(를) 휴지통으로 옮겼습니다.`, '되돌리기', () => { S.put({ ...S.get(doc.id), deleted: false }); soon(); route(); });
+}
+function chapSheet(c, ch, i) {
+  const swap = j => { const o = ch[j]; S.put({ ...c, order: o.order }); S.put({ ...o, order: c.order }); soon(); d.close(); route(); };
+  const d = sheet(c.title || '제목 없음', h('div', { className: 'stack' },
+    i > 0 && btn('위로 옮기기', () => swap(i - 1)), i < ch.length - 1 && btn('아래로 옮기기', () => swap(i + 1)),
+    btn('본문 복사', () => copy(c.text)),
+    !PREVIEW && btn('TXT로 저장', () => save(`${c.title || '제목 없음'}.txt`, c.text)),
+    btn('휴지통으로', () => { d.close(); drop(c); }, 'warn')));
+}
+function exportSheet(s, ch) {
+  const all = ch.map(c => `${c.title || '제목 없음'}\n\n${c.text}`).join('\n\n\n');
+  sheet('내보내기', h('div', { className: 'stack' }, btn('작품 전체 복사', () => copy(all)),
+    !PREVIEW && btn('작품 전체를 TXT로 저장', () => save(`${s.title || '제목 없음'}.txt`, all)),
+    h('p', { className: 'hint' }, '메모와 설정은 빼고 제목과 본문만 내보냅니다.')));
+}
+const copy = t => navigator.clipboard.writeText(t).then(() => toast('복사했습니다.'), () => toast('복사하지 못했습니다. 본문에서 직접 선택해 복사해 주세요.'));
+function save(name, text) {
+  if (N.kind === 'android') return N.saveText(name.replace(/[\\/:*?"<>|]/g, ' '), text).then(r => r.saved && toast('저장했습니다.'), () => toast('저장하지 못했습니다.'));
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: name.replace(/[\\/:*?"<>|]/g, ' ') });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+/* 설정 카드: 작품 화면과 글쓰기 화면에서 같이 쓴다 */
+function cards(storyId) {
+  const box = h('div', { className: 'cards' });
+  function draw(openId) {
+    const list = S.list('card', storyId);
+    box.replaceChildren(...Object.keys(KINDS).map(kind => {
+      const own = list.filter(c => c.kind === kind);
+      return h('section', {}, h('header', {}, h('h2', {}, kind), btn('추가', () => {
+        const c = S.put({ id: S.uid(), type: 'card', storyId, kind, title: '', text: KINDS[kind], created: Date.now(), order: (list.at(-1)?.order || 0) + 1 });
+        draw(c.id);
+        box.querySelector(`[data-id="${c.id}"] input`).focus();
+      }, 'text', { 'aria-label': kind + ' 추가' })), own.map(c => card(c, c.id === openId)));
+    }));
+  }
+  function card(c, open) {
+    const set = p => { S.put({ ...S.get(c.id), ...p }); soon(); };
+    const name = h('span', {}, c.title || '이름 없음');
+    const text = h('textarea', { value: c.text, rows: 3, 'aria-label': '내용', placeholder: '설정 내용', oninput: e => { set({ text: e.target.value }); grow(e.target); } });
+    return h('details', { open, 'data-id': c.id, ontoggle: e => e.target.open && grow(text) }, h('summary', {}, name),
+      h('input', { value: c.title, placeholder: '이름', 'aria-label': '이름', oninput: e => { set({ title: e.target.value }); name.textContent = e.target.value || '이름 없음'; } }),
+      text, btn('휴지통으로', () => {
+        S.put({ ...S.get(c.id), deleted: true }); soon(); draw();
+        toast('설정을 휴지통으로 옮겼습니다.', '되돌리기', () => { S.put({ ...S.get(c.id), deleted: false }); soon(); draw(); });
+      }, 'text'));
+  }
+  draw();
+  return box;
+}
+
+/* 글쓰기 화면 */
+let editor = null;
+function write(id) {
+  let c = S.get(id);
+  if (!c || c.deleted) return go('');
+  const s = S.get(c.storyId);
+  for (const [k, v] of Object.entries(tint(s))) document.documentElement.style.setProperty(k, v);
+  let text = c.text, memos = c.memos, timer, composing = false, active = null, pending = false;
+  const cardEls = new Map();
+
+  const title = h('input', { className: 'w-title', value: c.title, placeholder: '제목', 'aria-label': '글 제목', oninput: later,
+    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ta.focus(); } } });
+  const mirror = h('div', { className: 'mirror', 'aria-hidden': 'true' });
+  const ta = h('textarea', { className: 'w-text', value: text, placeholder: '여기에 쓰세요', 'aria-label': '본문', spellcheck: false });
+  const margin = h('aside', { className: 'margin', 'aria-label': '메모' });
+  const total = h('span', { className: 'count' });
+  const sel = btn('문장 메모', () => add('sentence'));
+  const memoBtn = btn('메모', () => listSheet());
+  const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, btn('문단 메모', () => add('paragraph')), memoBtn,
+    btn('설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
+  bar.addEventListener('pointerdown', e => e.preventDefault());
+
+  function later() { clearTimeout(timer); pending = true; timer = setTimeout(flush, 400); }
+  function flush() {
+    clearTimeout(timer);
+    if (!pending) return;
+    pending = false;
+    c = S.put({ ...S.get(id), title: title.value, text, memos });
+    const st = S.get(c.storyId);
+    if (st && Date.now() - st.touched > 6e5) S.put({ ...st, touched: Date.now() });
+    soon();
+  }
+  function paint() {
+    const live = memos.filter(m => m.start != null);
+    const cuts = [...new Set([0, text.length, ...live.flatMap(m => [m.start, m.end])])].sort((a, b) => a - b);
+    const kids = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const [a, b] = [cuts[i], cuts[i + 1]], on = live.filter(m => m.start <= a && m.end >= b);
+      kids.push(on.length ? h('mark', { className: on.some(m => m.id === active) ? 'on' : '', 'data-ids': on.map(m => m.id).join(' ') }, text.slice(a, b)) : text.slice(a, b));
+    }
+    mirror.replaceChildren(...kids, '\u200b');
+    total.textContent = num(count(text)) + '자';
+    memoBtn.textContent = memos.length ? `메모 ${memos.length}` : '메모';
+    memoBtn.disabled = !memos.length;
+    place();
+  }
+  const order = () => [...memos].sort((a, b) => (a.start ?? 1e12) - (b.start ?? 1e12));
+  function memoCard(m, inSheet) {
+    const q = btn('', () => { document.querySelector('dialog')?.close(); jump(m.id); }, 'quote');
+    const t = h('textarea', { value: m.text, rows: 1, placeholder: '메모', 'aria-label': '메모 내용',
+      oninput: () => { memos = memos.map(x => x.id === m.id ? { ...x, text: t.value } : x); grow(t); later(); inSheet || place(); },
+      onfocus: () => { active = m.id; paint(); },
+      onblur: () => { active = null; if (!inSheet && !t.value.trim()) del(m.id, true); else paint(); } });
+    const el = h('div', { className: 'memo' }, q, t, btn('지우기', () => del(m.id), 'text', { onpointerdown: e => e.preventDefault() }));
+    el.fresh = x => {
+      q.textContent = (x.start == null ? '원문이 지워짐: ' : '') + x.quote.replace(/\s+/g, ' ').slice(0, 60);
+      if (document.activeElement !== t && t.value !== x.text) t.value = x.text;
+    };
+    el.fresh(m);
+    return el;
+  }
+  function del(mid, quiet) {
+    const gone = memos.find(m => m.id === mid);
+    if (!gone) return;
+    memos = memos.filter(m => m.id !== mid);
+    later(); paint();
+    document.querySelector(`dialog [data-m="${mid}"]`)?.remove();
+    if (!quiet) toast('메모를 지웠습니다.', '되돌리기', () => { memos = moveMemos([...memos, { ...gone, start: null, end: null, last: gone.start ?? 0 }], text, text); later(); paint(); });
+  }
+  function place() {
+    if (!wide.matches) { margin.replaceChildren(); cardEls.clear(); return; }
+    for (const [k, el] of cardEls) if (!memos.some(m => m.id === k)) { cardEls.delete(k); el.remove(); }
+    let y = 0;
+    for (const m of order()) {
+      let el = cardEls.get(m.id);
+      if (!el) { el = memoCard(m); cardEls.set(m.id, el); margin.append(el); }
+      el.fresh(m);
+      el.classList.toggle('on', m.id === active);
+      grow(el.querySelector('textarea'));
+      const mk = m.start != null && mirror.querySelector(`[data-ids~="${m.id}"]`);
+      const top = Math.max(y, mk ? mk.offsetTop : y);
+      el.style.top = top + 'px';
+      y = top + el.offsetHeight + 10;
+    }
+    margin.style.minHeight = y + 'px';
+  }
+  function add(kind) {
+    const a = ta.selectionStart, b = ta.selectionEnd;
+    const r = a !== b && kind === 'sentence' ? trim(text, a, b) : kind === 'sentence' ? sentenceAt(text, a) : paragraphAt(text, a);
+    if (!r) return toast('메모할 문장에 커서를 두고 눌러 주세요.');
+    const same = memos.find(m => m.start === r[0] && m.end === r[1]);
+    const m = same || { id: S.uid(), start: r[0], end: r[1], quote: text.slice(...r), text: '' };
+    if (!same) { memos = [...memos, m]; later(); }
+    active = m.id;
+    paint();
+    open(m.id);
+  }
+  function open(mid) {
+    if (wide.matches) cardEls.get(mid)?.querySelector('textarea').focus();
+    else listSheet([mid]);
+  }
+  function listSheet(only) {
+    if (wide.matches && !only) return margin.querySelector('textarea')?.focus();
+    const box = h('div', { className: 'memos' });
+    for (const m of order()) if (!only || only.includes(m.id)) { const el = memoCard(m, true); el.dataset.m = m.id; box.append(el); }
+    sheet(only ? '메모' : `메모 ${memos.length}`, box, () => {
+      active = null; memos = memos.filter(m => m.text.trim()); later(); paint();
+    });
+    box.querySelectorAll('textarea').forEach(grow);
+    if (only) box.querySelector('textarea')?.focus();
+  }
+  function jump(mid) {
+    const m = memos.find(x => x.id === mid);
+    if (m?.start == null) return toast('이 메모가 붙어 있던 원문은 지워졌습니다.');
+    ta.focus({ preventScroll: true });
+    ta.setSelectionRange(m.end, m.end);
+    mirror.querySelector(`[data-ids~="${mid}"]`)?.scrollIntoView({ block: 'center' });
+  }
+  ta.addEventListener('compositionstart', () => (composing = true));
+  ta.addEventListener('compositionend', () => (composing = false));
+  ta.addEventListener('input', () => {
+    memos = moveMemos(memos, text, ta.value, ta.selectionEnd);
+    text = ta.value;
+    paint(); later();
+  });
+  ta.addEventListener('click', () => {
+    if (ta.selectionStart !== ta.selectionEnd) return;
+    const p = ta.selectionStart, on = memos.filter(m => m.start != null && m.start < p && p < m.end);
+    active = on[0]?.id || null;
+    paint();
+    if (on.length) toast(on[0].text.slice(0, 80) || '빈 메모', '열기', () => wide.matches ? open(on[0].id) : listSheet(on.map(m => m.id)));
+  });
+  const onSel = () => { if (document.activeElement === ta) sel.textContent = ta.selectionStart !== ta.selectionEnd ? '선택 메모' : '문장 메모'; };
+  document.addEventListener('selectionchange', onSel);
+  const ro = new ResizeObserver(() => place());
+  ro.observe(mirror);
+  const vv = window.visualViewport;
+  const lift = () => { bar.style.transform = `translateY(${-Math.max(0, innerHeight - vv.height - vv.offsetTop)}px)`; };
+  vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
+
+  app.replaceChildren(h('main', { className: 'write', style: tint(s) },
+    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId }, s?.title || '목록'), h('span', { className: 'sp' }), chip(), btn('글자', viewSheet, 'text')),
+    title, h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
+  paint();
+  document.fonts?.ready.then(place);
+  if (!text && !title.value) title.focus();
+
+  editor = {
+    id, flush,
+    remote() {
+      const d = S.get(id);
+      if (!d || d.deleted) { pending = false; return go('s-' + c.storyId); }
+      if (pending || composing || (d.text === text && d.title === title.value && JSON.stringify(d.memos) === JSON.stringify(memos))) return;
+      const at = ta.selectionStart;
+      c = d; text = d.text; memos = d.memos;
+      title.value = d.title; ta.value = text;
+      if (document.activeElement === ta) ta.setSelectionRange(at, at);
+      paint();
+    },
+    close() {
+      memos.some(m => !m.text.trim()) && (memos = memos.filter(m => m.text.trim()), pending = true);
+      flush(); ro.disconnect();
+      document.removeEventListener('selectionchange', onSel);
+      vv?.removeEventListener('resize', lift); vv?.removeEventListener('scroll', lift);
+      editor = null;
+    }
+  };
+}
+
+/* 글자 모양, 환경, 휴지통 */
+function viewControls() {
+  const pick = (label, key, opts) => h('label', {}, label, h('select', { id: 'pf-' + key, onchange: e => { prefs[key] = e.target.value; applyPrefs(); } },
+    opts.map(([v, t]) => h('option', { value: v, selected: prefs[key] === v }, t))));
+  const range = (label, key, min, max, step) => h('label', {}, label, h('input', { type: 'range', id: 'pf-' + key, min, max, step, value: prefs[key], oninput: e => { prefs[key] = +e.target.value; applyPrefs(); } }));
+  return h('div', { className: 'controls' }, pick('글꼴', 'font', Object.keys(FONTS).map(k => [k, k])), range('글자 크기', 'size', 15, 26, 1),
+    range('줄 간격', 'line', 1.5, 2.6, .1), range('글줄 너비', 'width', 420, 820, 20),
+    pick('화면', 'mode', [['auto', '기기 설정 따름'], ['light', '밝게'], ['dark', '어둡게']]));
+}
+const viewSheet = () => sheet('글자 모양', viewControls());
+
+function envSheet() {
+  const s = D.state();
+  const cid = h('input', { id: 'client', value: D.clientId(), placeholder: '…apps.googleusercontent.com', autocomplete: 'off', disabled: !!self.YEOBAEK_CLIENT_ID,
+    onchange: e => D.ls.set('client', e.target.value.trim() || null) });
+  const drive = PREVIEW
+    ? h('p', { className: 'hint' }, '이 미리보기에서는 구글드라이브에 연결할 수 없고, 글은 지금 보고 있는 브라우저에만 저장됩니다. 받은 파일을 내 주소에 올리면 연결할 수 있습니다.')
+    : ['ready', 'syncing', 'expired', 'offline', 'error'].includes(s.status) && s.status !== 'off'
+      ? h('div', { className: 'stack' }, h('p', {}, `${s.email || '구글 계정'}, ${chipText()}`), s.note && h('p', { className: 'hint' }, s.note),
+          s.status === 'expired' ? btn('다시 연결', () => D.connect(), 'main') : btn('지금 맞추기', () => D.sync()),
+          btn('이 기기에서 연결 끊기', () => { D.disconnect(); d.close(); toast('연결을 끊었습니다. 글은 이 기기에도 드라이브에도 남아 있습니다.'); }))
+      : N.isApp ? h('div', { className: 'stack' }, s.note && h('p', { className: 'hint' }, s.note), btn('구글드라이브 연결', () => { d.close(); D.connect(); }, 'main'))
+      : h('div', { className: 'stack' }, h('label', {}, '구글 클라이언트 ID', cid),
+          h('p', { className: 'hint' }, '발급 방법은 README.md에 있습니다. 구글 클라우드의 승인된 리디렉션 URI에는 아래 주소를 넣으세요.'),
+          h('div', { className: 'row' }, h('code', {}, D.redirectUri()), btn('주소 복사', () => copy(D.redirectUri()))),
+          btn('구글드라이브 연결', () => { D.ls.set('client', cid.value.trim() || null); if (!D.connect()) toast('클라이언트 ID를 먼저 넣어 주세요.'); }, 'main'));
+  const file = h('input', { type: 'file', id: 'restore', accept: '.json,application/json', onchange: restore });
+  const d = sheet('환경', h('div', {}, h('h3', {}, '구글드라이브'), drive, h('h3', {}, '글자 모양'), viewControls(),
+    h('h3', {}, '백업'), h('div', { className: 'stack' },
+      !PREVIEW && btn('전체 백업 파일 저장', () => save(`여백 백업 ${new Date().toLocaleDateString('sv')}.json`, JSON.stringify({ app: 'yeobaek', docs: S.all().map(r => r.doc).filter(x => !x.purged) }))),
+      h('label', {}, '백업 파일 불러오기', file), h('p', { className: 'hint' }, '이미 있는 글은 백업 쪽이 더 최신일 때만 바뀝니다.')),
+    N.isApp && h('h3', {}, '앱 버전'), N.isApp && h('div', { className: 'row' }, h('span', { className: 'sp' }, N.info.version), btn('업데이트 확인', () => update(true)))));
+  async function restore() {
+    try {
+      const b = JSON.parse(await file.files[0].text());
+      if (b.app !== 'yeobaek') throw 0;
+      let n = 0;
+      for (const x of b.docs) if (!S.get(x.id) || S.get(x.id).updated < x.updated) { S.put(x); n++; }
+      d.close(); soon(); route(); toast(`문서 ${n}개를 불러왔습니다.`);
+    } catch { toast('여백에서 저장한 백업 파일이 아닙니다.'); }
+  }
+}
+let offered = '';
+function offer(u) {
+  if (!u || offered === u.version) return;
+  offered = u.version;
+  editor?.flush();
+  toast(`새 버전 ${u.version}이 나왔습니다.`, N.kind === 'desktop' ? '다시 시작해 설치' : '받기', async () => { offered = ''; editor?.flush(); await u.apply(); });
+}
+async function update(ask) {
+  try {
+    const u = await N.checkUpdate();
+    if (ask) offered = '';
+    u ? offer(u) : ask && toast('최신 버전입니다.');
+  } catch { if (ask) toast('업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.'); }
+}
+function trashSheet() {
+  const gone = S.all().map(r => r.doc).filter(d => d.deleted && !d.purged).sort((a, b) => b.updated - a.updated);
+  const kind = { story: '작품', chapter: '글', card: '설정' };
+  const box = h('div', { className: 'stack' }, gone.length ? gone.map(x => h('div', { className: 'row bin' }, h('span', { className: 'sp' }, `${kind[x.type]}: ${x.title || '제목 없음'}`),
+    btn('되살리기', e => {
+      S.put({ ...x, deleted: false });
+      const p = x.storyId && S.get(x.storyId);
+      if (p?.deleted && !p.purged) S.put({ ...p, deleted: false });
+      e.target.closest('.bin').remove(); soon(); route();
+    }))) : h('p', { className: 'hint' }, '비어 있습니다.'));
+  if (gone.length) {
+    let sure = false;
+    box.append(btn('휴지통 비우기', e => {
+      if (!sure) { sure = true; e.target.textContent = '되돌릴 수 없습니다. 한 번 더 누르면 모두 지웁니다'; return; }
+      const wipe = x => S.put({ id: x.id, type: x.type, storyId: x.storyId, title: '지운 문서', deleted: true, purged: true });
+      for (const x of gone) {
+        if (x.type === 'story') S.all().filter(r => r.doc.storyId === x.id && !r.doc.purged).forEach(r => wipe(r.doc));
+        wipe(x);
+      }
+      d.close(); soon();
+    }, 'warn'));
+  }
+  const d = sheet('휴지통', box);
+}
+
+/* 이동과 시작 */
+function route() {
+  editor?.close();
+  document.querySelectorAll('dialog').forEach(d => d.close());
+  const [, k, id] = location.hash.match(/^#([sck])-(\w+)$/) || [];
+  if (k !== 'c' && !PREVIEW && D.renew()) return;
+  k === 'c' ? write(id) : k ? story(id, k) : home();
+  scrollTo(0, 0);
+}
+S.onChange((ids, from) => {
+  if (from !== 'drive' && from !== 'tab') return;
+  if (editor) { if (ids.includes(editor.id)) editor.remote(); return; }
+  redraw();
+});
+let rd;
+function redraw() {
+  clearTimeout(rd);
+  rd = setTimeout(() => {
+    if (editor || document.querySelector('dialog') || app.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;
+    route();
+  }, 300);
+}
+
+function seed() {
+  const now = Date.now(), text = '문장 하나에 커서를 두고 아래의 문장 메모를 눌러 보세요. 색이 칠해진 문장에는 메모가 붙어 있습니다.\n\n문단 메모는 커서가 있는 문단 전체에 붙습니다. 원하는 만큼 직접 선택하면 버튼이 선택 메모로 바뀝니다. 앞에 글을 더 쓰거나 메모가 붙은 문장을 고쳐도 메모는 제자리를 따라갑니다.\n\n설정을 누르면 인물이나 세계관을 쓰던 글 위에서 바로 펼쳐 볼 수 있습니다.';
+  const q = '색이 칠해진 문장에는 메모가 붙어 있습니다.', a = text.indexOf(q), p = paragraphAt(text, text.indexOf('문단 메모는'));
+  S.seed({ id: 'guide', type: 'story', title: '여백 쓰는 법', color: '쪽', created: now, touched: now, updated: now });
+  S.seed({ id: 'guide1', type: 'chapter', storyId: 'guide', title: '메모 붙이기', text, order: 1, created: now, updated: now, memos: [
+    { id: 'gm1', start: a, end: a + q.length, quote: q, text: '이렇게 문장 옆에 생각을 적어 둡니다.' },
+    { id: 'gm2', start: p[0], end: p[1], quote: text.slice(...p), text: '문단 전체에 붙인 메모입니다.' }] });
+  S.seed({ id: 'guide2', type: 'card', storyId: 'guide', kind: '인물', title: '예시 인물', text: KINDS.인물, order: 1, created: now, updated: now });
+}
+
+applyPrefs();
+const login = PREVIEW ? null : D.finishLogin();
+const kept = await S.load();
+S.onFail(() => toast('이 기기에 저장하지 못했습니다. 저장 공간을 확인하고 본문을 복사해 두세요.'));
+if (!S.all().length) seed();
+addEventListener('hashchange', route);
+route();
+if (!kept) toast('이 브라우저에서는 글이 저장되지 않습니다. 사생활 보호 모드인지 확인해 주세요.');
+if (login && login !== 'ok' && !/interaction_required|login_required|consent_required|account_selection/.test(login)) toast('구글드라이브에 연결하지 못했습니다. 다시 시도해 주세요.');
+if (!PREVIEW) {
+  D.start();
+  navigator.storage?.persist?.().catch(() => {});
+  setInterval(() => document.hidden || D.sync(), 60000);
+  addEventListener('online', () => D.sync());
+  if (!N.isApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { editor?.flush(); PREVIEW || D.sync(); }
+  else if (!PREVIEW && !(!editor && !document.querySelector('dialog') && D.renew())) D.sync();
+});
+addEventListener('pagehide', () => editor?.flush());
+if (N.isApp) {
+  N.onUpdateReady(offer);
+  // PC 앱을 닫을 때 마지막 글까지 드라이브에 올리고 끝낸다
+  N.onClosing(async () => { editor?.flush(); await D.settle(); });
+  if (N.kind === 'android') { setTimeout(update, 5000); setInterval(update, 6 * 36e5); }
+  // 안드로이드 뒤로 가기: 열린 창 → 앞 화면 → 앱 내리기
+  self.yeobaekBack = () => {
+    const d = [...document.querySelectorAll('dialog')].pop();
+    if (d) { d.close(); return true; }
+    const h = location.hash;
+    if (h.startsWith('#c-') && editor) { const s = S.get(editor.id)?.storyId; go(s ? 's-' + s : ''); return true; }
+    if (h.length > 1) { go(''); return true; }
+    return false;
+  };
+}

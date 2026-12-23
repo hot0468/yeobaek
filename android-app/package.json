@@ -1,0 +1,16 @@
+{
+  "name": "yeobaek-android",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1"
+  },
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

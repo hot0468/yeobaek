@@ -1,0 +1,53 @@
+{
+  "name": "yeobaek",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "여백",
+  "description": "여백",
+  "author": "yeobaek",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "build": {
+    "appId": "app.yeobaek.writer",
+    "productName": "여백",
+    "executableName": "yeobaek",
+    "directories": {
+      "output": "out",
+      "buildResources": "."
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "google.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dist",
+        "to": "www"
+      }
+    ],
+    "electronLanguages": [
+      "ko",
+      "en-US"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "artifactName": "yeobaek-setup-${version}.${ext}",
+      "shortcutName": "여백"
+    }
+  }
+}
