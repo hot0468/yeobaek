@@ -192,13 +192,27 @@ const trash = f => call(`${API}/${f.id}?fields=id`, { method: 'PATCH', headers: 
 async function mirror(files) {
   if (!box) return;
   // 버린 작품의 원고는 AI가 읽지 못하게 드라이브 휴지통으로 보낸다
-  const mine = files.filter(f => /^(copy|base)$/.test(f.properties?.role));
+  let mine = files.filter(f => /^(copy|base)$/.test(f.properties?.role)).sort((a, b) => a.id < b.id ? -1 : 1);
   for (const f of mine) if (S.get(f.properties.story)?.deleted) await trash(f);
   const at = (role, story, part) => mine.find(f => f.properties.role === role && f.properties.story === story && (+f.properties.part || 1) === part);
   for (const s of S.list('story')) {
     if (s.id === 'guide') continue;
-    const own = mine.filter(f => f.properties.role === 'copy' && f.properties.story === s.id), held = new Set();
+    const held = new Set();
     let got = false;
+    // 두 기기가 동시에 만들어 겹친 문서: 어느 기기에서나 같은 하나(id가 앞선 것)만 남긴다. 버리기 전에 AI가 고친 내용은 옮긴다
+    const seen = new Set(), dup = [];
+    for (const f of mine) if (f.properties.story === s.id) { const k = f.properties.role + (f.properties.part || 1); seen.has(k) ? dup.push(f) : seen.add(k); }
+    for (const f of dup) {
+      if (f.properties.role === 'copy') {
+        const r = await takeEdits(s, f, mine.find(b => b.properties.role === 'base' && b.properties.story === s.id && b.properties.n === f.properties.n));
+        if (r === 'wait') { held.add(+f.properties.part || 1); continue; }
+        if (r === 'now') got = true;
+      } else if (dup.some(c => c.properties.role === 'copy' && c.properties.part === f.properties.part)) continue;   // 짝인 원고를 치운 다음에 치운다
+      await trash(f);
+      f.gone = true;
+    }
+    mine = mine.filter(f => !f.gone);
+    const own = mine.filter(f => f.properties.role === 'copy' && f.properties.story === s.id && !dup.includes(f));
     for (const f of own) {
       const part = +f.properties.part || 1, r = await takeEdits(s, f, at('base', s.id, part));
       if (r === 'wait') held.add(part);
