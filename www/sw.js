@@ -1,5 +1,5 @@
 // 앱 화면을 저장해 두어 인터넷이 없어도 열리게 한다. 연결되면 항상 새 파일을 먼저 쓴다.
-const C = 'yeobaek-7';
+const C = 'yeobaek-8';
 const SHELL = ['./', 'style.css', 'config.js', 'version.js', 'js/app.js', 'js/store.js', 'js/drive.js', 'js/text.js', 'js/native.js', 'js/importer.js', 'js/inbox.js', 'manifest.webmanifest', 'icon.svg'];
 self.addEventListener('install', e => e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

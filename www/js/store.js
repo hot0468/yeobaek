@@ -45,9 +45,10 @@ export const all = () => [...recs.values()];
 export const get = id => recs.get(id)?.doc;
 export const dirty = r => r.rev !== r.synced;
 
-export function put(doc, from = 'local') {
+// still: 순서만 바꿀 때처럼 '마지막에 쓴 때'를 그대로 둔다
+export function put(doc, from = 'local', still = false) {
   const old = recs.get(doc.id);
-  doc = { ...doc, updated: Date.now() };
+  doc = { ...doc, updated: still && doc.updated || Date.now() };
   save({ md5: null, fileId: null, synced: 0, ...old, id: doc.id, doc, rev: (old?.rev || 0) + 1 }, from);
   return doc;
 }

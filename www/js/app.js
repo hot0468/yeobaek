@@ -34,7 +34,7 @@ function h(tag, props = {}, ...kids) {
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
 const ICONS = {
   find: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
-  back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5'
+  drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5'
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -168,9 +168,10 @@ function story(id, tab) {
   if (!s || s.deleted) return go('');
   const ch = S.list('chapter', id);
   const body = tab === 'k' ? cards(id) : ch.length
-    ? h('ol', { className: 'chaps' }, ch.map((c, i) => h('li', { className: 'chap' },
+    ? h('ol', { className: 'chaps' }, ch.map((c, i) => h('li', { className: 'chap', 'data-id': c.id },
+        ch.length > 1 && grip(c),
         h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'), h('small', {}, when(c.updated))),
-        ibtn('more', `${c.title || '제목 없음'} 관리`, () => chapSheet(c, ch, i)))))
+        ibtn('more', `${c.title || '제목 없음'} 관리`, () => { const now = S.list('chapter', id); chapSheet(S.get(c.id), now, now.findIndex(x => x.id === c.id)); }))))
     : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
@@ -329,8 +330,64 @@ function drop(doc, to) {
   if (to == null || location.hash.slice(1) === to) route();
   toast(`'${doc.title || '제목 없음'}'을(를) 휴지통으로 옮겼습니다.`, '되돌리기', () => { S.put({ ...S.get(doc.id), deleted: false }); soon(); route(); });
 }
+/* 글 순서 바꾸기: 손잡이를 끌거나, 손잡이에서 위아래 화살표 키를 누른다 */
+let dragging = false;
+// 옮긴 글만 앞뒤 글 사이의 순서값을 받는다(다른 글까지 다시 저장하지 않으려고)
+function reorder(ol, id) {
+  const ids = [...ol.children].map(x => x.dataset.id), i = ids.indexOf(id), a = S.get(ids[i - 1])?.order, b = S.get(ids[i + 1])?.order;
+  const order = a == null ? b - 1 : b == null ? a + 1 : (a + b) / 2;
+  if (order === a || order === b) ids.forEach((x, n) => S.put({ ...S.get(x), order: n + 1 }, 'local', true));
+  else if (order !== S.get(id).order) S.put({ ...S.get(id), order }, 'local', true);
+  soon();
+}
+function grip(c) {
+  const name = c.title || '제목 없음', g = ibtn('drag', '끌어서 순서 바꾸기', null, 'grip');
+  g.setAttribute('aria-label', `${name} 순서 바꾸기, 위아래 화살표 키로도 옮길 수 있습니다`);
+  g.addEventListener('keydown', e => {
+    const li = g.closest('li'), up = e.key === 'ArrowUp', to = up ? li.previousElementSibling : e.key === 'ArrowDown' && li.nextElementSibling;
+    if (!/^Arrow(Up|Down)$/.test(e.key)) return;
+    e.preventDefault();
+    if (!to) return;
+    up ? to.before(li) : to.after(li);
+    reorder(li.parentElement, c.id);
+    g.focus();
+  });
+  g.addEventListener('pointerdown', e => {
+    if (e.button || dragging) return;
+    e.preventDefault();
+    const li = g.closest('li'), ol = li.parentElement, was = [...ol.children].indexOf(li);
+    let y = e.clientY, from = y + scrollY, raf;
+    dragging = true;
+    g.setPointerCapture(e.pointerId);
+    li.classList.add('lift');
+    // 끄는 줄은 그대로 두고 옆줄을 옮긴다(줄을 옮기면 손가락을 놓친다)
+    const place = () => {
+      let d = y + scrollY - from;
+      for (let n; (n = li.nextElementSibling) && d > n.offsetHeight / 2;) { li.before(n); from += n.offsetHeight; d -= n.offsetHeight; }
+      for (let n; (n = li.previousElementSibling) && -d > n.offsetHeight / 2;) { li.after(n); from -= n.offsetHeight; d += n.offsetHeight; }
+      li.style.transform = `translateY(${d}px)`;
+    };
+    const roll = () => {                                              // 화면 끝에 가져가면 목록이 따라 움직인다
+      const v = y < 90 ? y - 90 : y > innerHeight - 110 ? y - innerHeight + 110 : 0;
+      if (v) { scrollBy(0, v / 7); place(); }
+      raf = requestAnimationFrame(roll);
+    };
+    raf = requestAnimationFrame(roll);
+    const move = ev => { y = ev.clientY; place(); };
+    const end = () => {
+      cancelAnimationFrame(raf);
+      ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'].forEach((t, i) => g.removeEventListener(t, i ? end : move));
+      li.classList.remove('lift');
+      li.style.transform = '';
+      dragging = false;
+      if ([...ol.children].indexOf(li) !== was) reorder(ol, c.id);
+    };
+    ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture'].forEach((t, i) => g.addEventListener(t, i ? end : move));
+  });
+  return g;
+}
 function chapSheet(c, ch, i) {
-  const swap = j => { const o = ch[j]; S.put({ ...c, order: o.order }); S.put({ ...o, order: c.order }); soon(); d.close(); route(); };
+  const swap = j => { const o = ch[j]; S.put({ ...c, order: o.order }, 'local', true); S.put({ ...o, order: c.order }, 'local', true); soon(); d.close(); route(); };
   const d = sheet(c.title || '제목 없음', h('div', { className: 'stack' },
     h('p', { className: 'hint' }, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}개` : ''}`),
     i > 0 && btn('위로 옮기기', () => swap(i - 1)), i < ch.length - 1 && btn('아래로 옮기기', () => swap(i + 1)),
@@ -683,6 +740,7 @@ let rd;
 function redraw() {
   clearTimeout(rd);
   rd = setTimeout(() => {
+    if (dragging) return redraw();
     if (editor || document.querySelector('dialog') || app.contains(document.activeElement) && document.activeElement.matches('input,textarea')) return;
     route();
   }, 300);
