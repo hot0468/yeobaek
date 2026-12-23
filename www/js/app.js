@@ -272,6 +272,12 @@ const auto = () => D.ls.get('auto') !== false;
 D.onInbox(() => auto() ? soonInbox() : document.querySelector('dialog') || toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet));
 /* 자동으로 넣기: AI가 다 쓸 때까지 기다렸다가(10초 동안 안 바뀌면) 넣는다. 한창 쓰는 중이면 손을 멈출 때까지 미룬다 */
 let inTimer, typed = 0;
+const note = log => D.ls.set('inboxLog', [...log.map(t => ({ t, at: Date.now() })), ...(D.ls.get('inboxLog') || [])].slice(0, 30));
+/* 원고 문서에서 AI가 바로 고친 글 */
+D.hooks.typing = () => Date.now() - typed < 8000;
+D.hooks.before = () => editor?.flush();
+D.hooks.merged = log => { note(log); toast(log.length === 1 ? log[0] : `원고 문서에서 고친 ${log.length}건을 반영했습니다.`, '보기', inboxSheet); };
+D.hooks.broken = s => toast(`'${I.titleOf(s)} 원고'의 제목 줄이 바뀌어 자동으로 옮기지 못했습니다. 고친 내용은 글 목록 끝에 따로 두었습니다.`);
 document.addEventListener('input', () => (typed = Date.now()), true);
 function soonInbox() { clearTimeout(inTimer); inTimer = setTimeout(autoInbox, 10000); }
 async function autoInbox() {
@@ -310,7 +316,8 @@ async function inboxSheet() {
       try { await D.makeInbox(); body.closest('dialog')?.close(); inboxSheet(); } catch { e.target.disabled = false; toast('받은함을 만들지 못했습니다. 다시 시도해 주세요.'); }
     }, 'main'));
   const url = `https://docs.google.com/document/d/${b.id}/edit`;
-  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 그 폴더에 작품마다 이름이 '원고'로 끝나는 문서가 하나씩 있으니(${S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "예: '첫 작품 원고'"}), 내 글과 설정은 거기서 읽어. json 파일은 앱이 쓰는 거니 건드리지 마. 내가 여백에 넣거나 고치라고 하면 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 원래 있던 내용은 지우지 말고 맨 끝에 덧붙여. 시키지 않은 문장은 고치지 마.`;
+  const names = S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "예: '첫 작품 원고'";
+  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 작품마다 이름이 '원고'로 끝나는 구글 문서가 하나씩 있으니(${names}), 내 글과 설정은 거기서 읽어. 있는 글이나 설정을 고치라고 하면 그 원고 문서에서 해당 문장만 바로 고쳐. 앱에 자동으로 반영돼. #으로 시작하는 제목 줄은 건드리지 말고, 시키지 않은 문장은 고치지 마. 새 글이나 새 작품을 넣으라고 할 때만 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 있던 내용은 지우지 말고 맨 끝에 덧붙여. json 파일은 앱이 쓰는 거니 건드리지 마.`;
   const log = D.ls.get('inboxLog') || [];
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),

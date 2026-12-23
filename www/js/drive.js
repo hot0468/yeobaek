@@ -1,7 +1,8 @@
 // 구글 로그인과 드라이브 동기화. 권한은 drive.file: 이 앱이 만든 파일만 볼 수 있다.
 import * as S from './store.js';
 import * as N from './native.js';
-import { GUIDE, manuscript, titleOf } from './inbox.js';
+import { GUIDE, titleOf, hash } from './inbox.js';
+import { manuscript, merge, sum } from './twoway.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files';
@@ -143,20 +144,69 @@ async function pool(items, fn) {
 // 받은함을 쓰면 작품마다 AI가 읽을 원고 문서를 하나씩 맞춰 둔다
 const lastCopy = new Map();
 export const copyNow = () => lastCopy.clear();
+// 앱이 마지막으로 올린 원고(견줄 기준)를 기기에 둔다. 문서마다 { time, text }
+let bases = null;
+const baseDb = () => bases ||= new Promise(ok => {
+  const r = indexedDB.open('yeobaek-base', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('b');
+  r.onsuccess = () => ok(r.result); r.onerror = () => ok(null);
+});
+const memo = new Map();
+async function getBase(id) {
+  if (memo.has(id)) return memo.get(id);
+  const db = await baseDb();
+  return db ? new Promise(ok => { const r = db.transaction('b').objectStore('b').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => ok(); }) : undefined;
+}
+async function setBase(id, v) { memo.set(id, v); (await baseDb())?.transaction('b', 'readwrite').objectStore('b').put(v, id); }
+
+export const hooks = { typing: () => false, before() {}, merged() {}, broken() {} };
+const waiting = new Map();
+const readCopy = async id => (await (await call(`${API}/${id}/export?mimeType=${encodeURIComponent('text/plain')}`)).text()).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+
+// 원고 문서를 읽어 AI가 고친 것이 있으면 앱에 옮긴다. 'wait'면 아직 올리지 말아야 한다
+async function takeEdits(s, f, bf) {
+  if (f.properties.k !== hash(f.properties.h + f.properties.n)) return;   // 예전 버전 앱이 올린 문서는 기준이 없어 견줄 수 없다
+  let base = await getBase(f.id);
+  if (base?.time === f.modifiedTime) return;
+  const now = await readCopy(f.id);
+  if (sum(now) === f.properties.n) { await setBase(f.id, { time: f.modifiedTime, n: f.properties.n, text: now }); waiting.delete(f.id); return; }
+  // 고치는 중일 수 있으니 한 번 더 볼 때까지 그대로면 옮긴다. 여기서 한창 쓰는 중이어도 기다린다
+  if (waiting.get(f.id) !== f.modifiedTime) { waiting.set(f.id, f.modifiedTime); return 'wait'; }
+  if (hooks.typing()) return 'wait';
+  hooks.before();
+  const mine = manuscript(S.get(s.id));
+  // 다른 기기가 올린 뒤 바로 AI가 고쳤으면 이 기기에는 기준이 없다. 드라이브에 함께 둔 기준을 받는다
+  if (base?.n !== f.properties.n) base = mine.sum === f.properties.n ? { text: mine.text } : bf?.properties.n === f.properties.n ? await download(bf.id) : null;
+  const r = base && mine.safe ? merge(S.get(s.id), base.text, now, f.modifiedTime) : { broken: true, log: [] };
+  if (r.broken) {
+    const id = 'br' + S.uid();
+    S.put({ id, type: 'chapter', storyId: s.id, title: '원고 문서에서 고친 내용 (확인 필요)', text: now, memos: [], created: Date.now(), order: (S.list('chapter', s.id).at(-1)?.order || 0) + 1 }, 'inbox');
+    hooks.broken(s);
+  } else if (r.log.length) hooks.merged(r.log);
+  waiting.delete(f.id);
+  again = true;                                                       // 고친 글을 다른 기기로도 보낸다
+  return 'now';
+}
 async function mirror(files) {
   if (!box) return;
   // 버린 작품의 원고는 AI가 읽지 못하게 드라이브 휴지통으로 보낸다
-  for (const f of files) if (f.properties?.role === 'copy' && S.get(f.properties.story)?.deleted)
+  for (const f of files) if (/^(copy|base)$/.test(f.properties?.role) && S.get(f.properties.story)?.deleted)
     await call(`${API}/${f.id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });
-  const have = new Map(files.filter(f => f.properties?.role === 'copy').map(f => [f.properties.story, f]));
+  const by = role => new Map(files.filter(f => f.properties?.role === role).map(f => [f.properties.story, f])), have = by('copy'), based = by('base');
   for (const s of S.list('story')) {
     if (s.id === 'guide') continue;
-    const f = have.get(s.id), m = manuscript(s);
+    const f = have.get(s.id), bf = based.get(s.id), got = f && await takeEdits(s, f, bf);
+    if (got === 'wait') continue;
+    const m = manuscript(S.get(s.id));
     // 쓰는 동안 매번 올리지 않고 3분에 한 번만 올린다
-    if (f?.properties.h === m.hash || Date.now() - (lastCopy.get(s.id) || 0) < 18e4) continue;
+    if (got !== 'now' && (f?.properties.h === m.hash || Date.now() - (lastCopy.get(s.id) || 0) < 18e4)) continue;
+    // 올리기 직전에 AI가 고쳤으면 덮지 않고 다음에 읽는다
+    if (f && (await json(`${API}/${f.id}?fields=modifiedTime`)).modifiedTime !== f.modifiedTime) continue;
     lastCopy.set(s.id, Date.now());
-    const meta = { name: `${titleOf(s)} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash } };
-    await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
+    const meta = { name: `${titleOf(s)} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash, n: m.sum, k: hash(m.hash + m.sum) } };
+    await writeDoc(bf?.id, bf ? { properties: { n: m.sum } } : { name: `${titleOf(s)} 기준.json`, mimeType: 'application/json', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'base', story: s.id, n: m.sum } }, JSON.stringify({ text: m.text }), 'application/json');
+    const up = await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
+    await setBase(up.id, { time: up.modifiedTime, n: m.sum, text: m.text });
   }
 }
 let folderId = null;
@@ -181,25 +231,25 @@ async function peekInbox(f) {
     const fresh = text && text !== box?.text;
     box = { id: f.id, time: f.modifiedTime, text };
     // 예전 안내 문구를 새 형식으로 바꾼다
-    if (!text && f.properties.guide !== '3') box.time = (await writeDoc(f.id, { name: INBOX, properties: { guide: '3' } }, TOP)).modifiedTime;
+    if (!text && f.properties.guide !== '4') box.time = (await writeDoc(f.id, { name: INBOX, properties: { guide: '4' } }, TOP)).modifiedTime;
     if (fresh) inboxListener(box);
   } catch (e) { if (e.code === 401) throw e; }   // 받은함을 못 읽어도 글 저장은 계속한다
 }
-async function writeDoc(id, meta, text) {
+async function writeDoc(id, meta, text, type = 'text/plain') {
   const b = 'yb' + S.uid();
   return json(`${UP}${id ? '/' + id : ''}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b },
-    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\n\r\n--${b}--` });
+    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${type}; charset=UTF-8\r\n\r\n${text}\n\r\n--${b}--` });
 }
 export async function makeInbox() {
   await settle();
   if (box) return box;
-  const f = await writeDoc(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox', guide: '3' } }, TOP);
+  const f = await writeDoc(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox', guide: '4' } }, TOP);
   return box = { id: f.id, time: f.modifiedTime, text: '' };
 }
 // 가져온 뒤 비운다. 그사이 내용이 바뀌었으면 비우지 않는다(지운 내용은 문서의 버전 기록에 남는다)
 export async function clearInbox(taken) {
   if (!box || await readInbox(box.id) !== taken) return false;
-  const f = await writeDoc(box.id, { name: INBOX, properties: { guide: '3' } }, TOP);
+  const f = await writeDoc(box.id, { name: INBOX, properties: { guide: '4' } }, TOP);
   box = { id: box.id, time: f.modifiedTime, text: '' };
   return true;
 }
