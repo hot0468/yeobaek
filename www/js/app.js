@@ -304,7 +304,7 @@ async function inboxSheet() {
       try { await D.makeInbox(); body.closest('dialog')?.close(); inboxSheet(); } catch { e.target.disabled = false; toast('받은함을 만들지 못했습니다. 다시 시도해 주세요.'); }
     }, 'main'));
   const url = `https://docs.google.com/document/d/${b.id}/edit`;
-  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 내 원고와 설정을 읽을 때는 '작품 제목 원고' 문서를 읽어. 내가 여백에 넣거나 고치라고 하면 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 원래 있던 내용은 지우지 말고 맨 끝에 덧붙여. 시키지 않은 문장은 고치지 마.`;
+  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 그 폴더에 작품마다 이름이 '원고'로 끝나는 문서가 하나씩 있으니(${S.list('story').filter(x => x.id !== 'guide').slice(0, 3).map(x => `'${I.titleOf(x)} 원고'`).join(', ') || "예: '첫 작품 원고'"}), 내 글과 설정은 거기서 읽어. json 파일은 앱이 쓰는 거니 건드리지 마. 내가 여백에 넣거나 고치라고 하면 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 원래 있던 내용은 지우지 말고 맨 끝에 덧붙여. 시키지 않은 문장은 고치지 마.`;
   const log = D.ls.get('inboxLog') || [];
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),

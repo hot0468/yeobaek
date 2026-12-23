@@ -1,7 +1,7 @@
 // 구글 로그인과 드라이브 동기화. 권한은 drive.file: 이 앱이 만든 파일만 볼 수 있다.
 import * as S from './store.js';
 import * as N from './native.js';
-import { GUIDE, manuscript } from './inbox.js';
+import { GUIDE, manuscript, titleOf } from './inbox.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files';
@@ -144,10 +144,10 @@ async function mirror(files) {
   if (!box) return;
   const have = new Map(files.filter(f => f.properties?.role === 'copy').map(f => [f.properties.story, f]));
   for (const s of S.list('story')) {
-    if (s.id === 'guide' || !s.title) continue;
+    if (s.id === 'guide') continue;
     const f = have.get(s.id), m = manuscript(s);
     if (f?.properties.h === m.hash) continue;
-    const meta = { name: `${s.title} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash } };
+    const meta = { name: `${titleOf(s)} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash } };
     await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
   }
 }
