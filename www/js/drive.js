@@ -1,6 +1,7 @@
 // 구글 로그인과 드라이브 동기화. 권한은 drive.file: 이 앱이 만든 파일만 볼 수 있다.
 import * as S from './store.js';
 import * as N from './native.js';
+import { GUIDE, manuscript } from './inbox.js';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const API = 'https://www.googleapis.com/drive/v3/files';
@@ -138,13 +139,25 @@ async function pool(items, fn) {
   await Promise.all([1, 2, 3, 4].map(async () => { while (q.length) await fn(q.shift()); }));
 }
 
+// 받은함을 쓰면 작품마다 AI가 읽을 원고 문서를 하나씩 맞춰 둔다
+async function mirror(files) {
+  if (!box) return;
+  const have = new Map(files.filter(f => f.properties?.role === 'copy').map(f => [f.properties.story, f]));
+  for (const s of S.list('story')) {
+    if (s.id === 'guide' || !s.title) continue;
+    const f = have.get(s.id), m = manuscript(s);
+    if (f?.properties.h === m.hash) continue;
+    const meta = { name: `${s.title} 원고`, properties: { app: 'yeobaek', role: 'copy', story: s.id, h: m.hash } };
+    await writeDoc(f?.id, f ? meta : { ...meta, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()] }, m.text);
+  }
+}
 let folderId = null;
 const makeFolder = async () => folderId = (await json(API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder', properties: { app: 'yeobaek' } }) })).id;
 
 /* 받은함: ChatGPT 같은 다른 앱이 글을 써넣는 구글 문서. 앱이 만든 문서라 drive.file 권한으로 읽을 수 있다 */
 export const INBOX = '여백 받은함';
-const GUIDE = '[여백 받은함] 이 줄은 그대로 두고 아래에 내용을 넣어 주세요.';
+const TOP = GUIDE.map(l => '[여백 받은함] ' + l).join('\n');
 let box = null, inboxListener = () => {};
 export const onInbox = f => (inboxListener = f);
 export const inbox = () => box;
@@ -159,24 +172,26 @@ async function peekInbox(f) {
     const text = await readInbox(f.id);
     const fresh = text && text !== box?.text;
     box = { id: f.id, time: f.modifiedTime, text };
+    // 예전 안내 문구를 새 형식으로 바꾼다
+    if (!text && f.properties.guide !== '2') box.time = (await writeDoc(f.id, { name: INBOX, properties: { guide: '2' } }, TOP)).modifiedTime;
     if (fresh) inboxListener(box);
   } catch (e) { if (e.code === 401) throw e; }   // 받은함을 못 읽어도 글 저장은 계속한다
 }
-async function writeInbox(id, meta) {
+async function writeDoc(id, meta, text) {
   const b = 'yb' + S.uid();
   return json(`${UP}${id ? '/' + id : ''}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + b },
-    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${GUIDE}\n\r\n--${b}--` });
+    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}\n\r\n--${b}--` });
 }
 export async function makeInbox() {
   await settle();
   if (box) return box;
-  const f = await writeInbox(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox' } });
+  const f = await writeDoc(null, { name: INBOX, mimeType: 'application/vnd.google-apps.document', parents: [folderId || await makeFolder()], properties: { app: 'yeobaek', role: 'inbox', guide: '2' } }, TOP);
   return box = { id: f.id, time: f.modifiedTime, text: '' };
 }
 // 가져온 뒤 비운다. 그사이 내용이 바뀌었으면 비우지 않는다(지운 내용은 문서의 버전 기록에 남는다)
 export async function clearInbox(taken) {
   if (!box || await readInbox(box.id) !== taken) return false;
-  const f = await writeInbox(box.id, { name: INBOX });
+  const f = await writeDoc(box.id, { name: INBOX, properties: { guide: '2' } }, TOP);
   box = { id: box.id, time: f.modifiedTime, text: '' };
   return true;
 }
@@ -238,6 +253,7 @@ export async function sync() {
       folder = await makeFolder();
     }
     await pool(fresh, r => push(r.id));
+    if (!again) await mirror(files).catch(e => { if (e.code === 401) throw e; });
     ls.set('last', Date.now());
     set('ready');
   } catch (e) {

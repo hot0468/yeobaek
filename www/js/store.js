@@ -45,10 +45,10 @@ export const all = () => [...recs.values()];
 export const get = id => recs.get(id)?.doc;
 export const dirty = r => r.rev !== r.synced;
 
-export function put(doc) {
+export function put(doc, from = 'local') {
   const old = recs.get(doc.id);
   doc = { ...doc, updated: Date.now() };
-  save({ md5: null, fileId: null, synced: 0, ...old, id: doc.id, doc, rev: (old?.rev || 0) + 1 }, 'local');
+  save({ md5: null, fileId: null, synced: 0, ...old, id: doc.id, doc, rev: (old?.rev || 0) + 1 }, from);
   return doc;
 }
 // 예시 글: 고치기 전에는 드라이브에 올리지 않는다

@@ -1,6 +1,7 @@
 import * as S from './store.js';
 import * as D from './drive.js';
 import * as N from './native.js';
+import * as I from './inbox.js';
 import { toCards, toChapters, looksLikeSettings } from './importer.js';
 import { sentenceAt, paragraphAt, trim, moveMemos } from './text.js';
 
@@ -29,6 +30,16 @@ function h(tag, props = {}, ...kids) {
   return e;
 }
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
+const ICONS = {
+  inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  plus: 'M12 5v14M5 12h14', back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5', line: 'M4 7h16M4 12h9M4 17h6M18 13v7M14.5 16.5h7', para: 'M4 6h16M4 10h16M4 14h8M18 13v7M14.5 16.5h7', note: 'M5 5h14v10h-6l-4 4v-4H5z', book: 'M5 5.5h5.5L12 7l1.5-1.5H19V18h-5.5L12 19.5 10.5 18H5zM12 7v12'
+};
+function icon(name) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p);
+  return s;
+}
+const ibtn = (name, label, onclick, cls = '') => h('button', { type: 'button', className: 'icon ' + cls, title: label, 'aria-label': label, onclick }, icon(name));
 const count = t => (t || '').replace(/\n/g, '').length;
 const num = n => n.toLocaleString('ko-KR');
 const when = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
@@ -96,12 +107,15 @@ const soon = () => { clearTimeout(syncTimer); syncTimer = setTimeout(() => { edi
 /* 첫 화면: 쌓아 둔 책. 많이 쓸수록 책이 두꺼워진다 */
 function home() {
   const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾기', oninput: draw });
-  const out = h('div');
+  const out = h('div', { className: 'out' });
   function draw() {
     const q = find.value.trim();
     if (q) return out.replaceChildren(results(q));
     const st = S.list('story');
-    out.replaceChildren(st.length ? h('ul', { className: 'pile' }, st.map(s => {
+    const last = S.list('chapter').filter(c => { const s = S.get(c.storyId); return s && !s.deleted && s.id !== 'guide'; }).sort((a, b) => b.updated - a.updated)[0];
+    out.replaceChildren(last ? h('a', { className: 'resume', href: '#c-' + last.id, style: tint(S.get(last.storyId)) },
+      h('small', {}, '이어 쓰기'), h('strong', {}, last.title || '제목 없음'), h('span', {}, last.text.trim().slice(-90) || '빈 글'), h('small', {}, `${S.get(last.storyId).title || '제목 없음'}, ${when(last.updated)}`)) : '',
+    st.length ? h('ul', { className: 'pile' }, st.map(s => {
       const ch = S.list('chapter', s.id), n = ch.reduce((a, c) => a + count(c.text), 0);
       return h('li', {}, h('a', { href: '#s-' + s.id, style: { ...tint(s), '--thick': Math.round(76 + Math.min(110, Math.sqrt(n) * .55)) + 'px' } },
         h('strong', {}, s.title || '제목 없음'),
@@ -109,10 +123,10 @@ function home() {
     })) : h('p', { className: 'empty' }, '아직 작품이 없습니다. 새 작품을 만들면 여기에 책으로 쌓입니다.'));
   }
   draw();
-  app.replaceChildren(h('main', { className: 'page' },
-    h('header', { className: 'top' }, h('h1', {}, '여백'), chip()),
-    find, out,
-    h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'), btn('받은함', inboxSheet), btn('환경', envSheet), btn('휴지통', trashSheet))));
+  app.replaceChildren(h('main', { className: 'page home' },
+    h('header', { className: 'top' }, h('h1', {}, '여백'), chip(), h('span', { className: 'sp' }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
+    N.isApp && updateBar(), find, out,
+    h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'))));
 }
 function results(q) {
   const hit = [], l = q.toLowerCase();
@@ -157,16 +171,18 @@ function story(id, tab) {
         h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'),
           h('span', {}, c.text.trim().slice(0, 80) || '빈 글'),
           h('small', {}, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}` : ''}, ${when(c.updated)}`)),
-        btn('관리', () => chapSheet(c, ch, i), 'text', { 'aria-label': `${c.title || '제목 없음'} 관리` }))))
+        ibtn('more', `${c.title || '제목 없음'} 관리`, () => chapSheet(c, ch, i)))))
     : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
-      h('div', { className: 'row' }, h('a', { href: '#' }, '책장'), h('span', { className: 'sp' }), chip()),
+      h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => {
+        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 표지 색 바꾸기', () => { m.close(); storySheet(s); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+      })),
       h('h1', {}, s.title || '제목 없음'),
-      h('div', { className: 'row' }, btn('작품 정보', () => storySheet(s)), btn('내보내기', () => exportSheet(s, ch)), btn('휴지통으로', () => drop(s, '')))),
+      h('p', {}, `${ch.length}편, ${num(ch.reduce((a, c) => a + count(c.text), 0))}자`)),
     h('nav', { className: 'tabs' },
-      h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글'),
-      h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정')),
+      h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글 ', h('small', {}, ch.length)),
+      h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정 ', h('small', {}, S.list('card', id).length))),
     body,
     tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
       const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
@@ -229,16 +245,51 @@ function sharedSheet(text, after) {
   const d = sheet('어느 작품에 넣을까요?', h('div', { className: 'stack' },
     stories.map(s => btn(s.title || '제목 없음', () => { d.close(); importSheet(s.id, 'chapter', text, after); })),
     btn('새 작품', () => {
-      const s = S.put({ id: S.uid(), type: 'story', title: '', color: Object.keys(COLORS)[S.list('story').length % 8], created: Date.now(), touched: Date.now() });
+      const s = S.put({ id: S.uid(), type: 'story', title: '새 작품', color: Object.keys(COLORS)[S.list('story').length % 8], created: Date.now(), touched: Date.now() });
       d.close(); importSheet(s.id, 'chapter', text, after);
     }, 'main')));
 }
 /* 받은함: ChatGPT가 구글 문서에 써넣은 내용을 확인하고 담는다 */
 const takeInbox = () => {
   const { text } = D.inbox();
+  clearTimeout(inTimer);
+  if (I.parse(text).some(x => x.type) && !I.pickStory(text).ask) {
+    const r = I.apply(text);
+    D.ls.set('inboxDone', D.inbox().id + D.inbox().time);
+    D.ls.set('inboxLog', [...r.log.map(t => ({ t, at: Date.now() })), ...(D.ls.get('inboxLog') || [])].slice(0, 30));
+    toast(`받은함에서 ${r.log.length}건을 넣었습니다.`);
+    D.clearInbox(text).catch(() => {});
+    return soon();
+  }
   sharedSheet(text, () => D.clearInbox(text).then(ok => ok || toast('받은함에 새 내용이 더 있어 비우지 않았습니다.'), () => toast('받은함을 비우지 못했습니다. 문서에서 직접 지워 주세요.')));
 };
-D.onInbox(() => { if (!document.querySelector('dialog')) toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet); });
+const auto = () => D.ls.get('auto') !== false;
+D.onInbox(() => auto() ? soonInbox() : document.querySelector('dialog') || toast('받은함에 새 내용이 있습니다.', '열기', inboxSheet));
+/* 자동으로 넣기: AI가 다 쓸 때까지 기다렸다가(20초 동안 안 바뀌면) 넣는다. 한창 쓰는 중이면 손을 멈출 때까지 미룬다 */
+let inTimer, typed = 0;
+document.addEventListener('input', () => (typed = Date.now()), true);
+function soonInbox() { clearTimeout(inTimer); inTimer = setTimeout(autoInbox, 20000); }
+async function autoInbox() {
+  const before = D.inbox();
+  if (!before?.text || !auto()) return;
+  await D.settle();
+  const b = D.inbox();
+  if (!b?.text || D.state().status !== 'ready') return b?.text && soonInbox();
+  if (b.time !== before.time || Date.now() - typed < 8000) return soonInbox();
+  const mark = b.id + b.time;
+  if (D.ls.get('inboxDone') !== mark) {
+    editor?.flush();
+    const r = I.apply(b.text);
+    if (r.ask) { if (!document.querySelector('dialog')) toast('받은함의 내용을 어느 작품에 넣을지 골라 주세요.', '열기', inboxSheet); return; }
+    D.ls.set('inboxDone', mark);
+    if (r.log.length) {
+      D.ls.set('inboxLog', [...r.log.map(t => ({ t, at: Date.now() })), ...(D.ls.get('inboxLog') || [])].slice(0, 30));
+      toast(`받은함에서 ${r.log.length}건을 넣었습니다.`, '보기', inboxSheet);
+    }
+  }
+  await D.clearInbox(b.text).catch(() => false);
+  soon();
+}
 async function inboxSheet() {
   if (PREVIEW || D.state().status === 'off') return toast('구글드라이브를 먼저 연결해 주세요.');
   editor?.flush();
@@ -253,11 +304,16 @@ async function inboxSheet() {
       try { await D.makeInbox(); body.closest('dialog')?.close(); inboxSheet(); } catch { e.target.disabled = false; toast('받은함을 만들지 못했습니다. 다시 시도해 주세요.'); }
     }, 'main'));
   const url = `https://docs.google.com/document/d/${b.id}/edit`;
-  const ask = `방금 정리한 내용을 내 구글드라이브의 '${D.INBOX}' 문서 맨 끝에 덧붙여 줘. 문서에 원래 있던 내용은 지우지 마. 등장인물, 장소, 세계관, 줄거리를 제목으로 나누고, 인물과 장소는 이름마다 소제목을 달아 줘.`;
+  const ask = `내 글쓰기 앱 '여백'은 구글드라이브의 '여백' 폴더와 이어져 있어. 내 원고와 설정을 읽을 때는 '작품 제목 원고' 문서를 읽어. 내가 여백에 넣거나 고치라고 하면 '${D.INBOX}' 문서를 열어 맨 위 안내의 형식대로, 원래 있던 내용은 지우지 말고 맨 끝에 덧붙여. 시키지 않은 문장은 고치지 마.`;
+  const log = D.ls.get('inboxLog') || [];
   body.replaceChildren(...[
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
+    h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'auto', checked: auto(), onchange: e => { D.ls.set('auto', e.target.checked); if (e.target.checked && b.text) soonInbox(); } }), '들어온 내용을 자동으로 넣기'),
+    b.text && auto() && h('p', { className: 'hint' }, '20초쯤 뒤 자동으로 넣습니다. 바로 넣으려면 아래를 누르세요.'),
     b.text && btn('가져오기', () => { body.closest('dialog').close(); takeInbox(); }, 'main'),
-    h('h3', {}, 'ChatGPT에 이렇게 부탁하세요'), h('p', {}, ask), btn('문장 복사', () => copy(ask)),
+    log.length && h('h3', {}, '최근에 넣은 내용'), log.length && h('ul', { className: 'log' }, log.slice(0, 8).map(x => h('li', {}, `${x.t}, ${new Date(x.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`))),
+    log.length && h('p', { className: 'hint' }, '바뀐 글의 고치기 전 내용은 휴지통에 있습니다.'),
+    h('h3', {}, 'AI에게 알려 줄 내용'), h('p', { className: 'hint' }, 'ChatGPT의 맞춤 설정이나 프로젝트 지침에 한 번만 붙여 두세요.'), h('p', {}, ask), btn('문장 복사', () => copy(ask)),
     h('a', { href: url, target: '_blank', rel: 'noopener', className: 'link', onclick: e => { if (N.kind === 'android') { e.preventDefault(); N.openUrl(url); } } }, '받은함 문서 열기')].filter(Boolean));
 }
 async function takeShared() {
@@ -341,12 +397,18 @@ function write(id) {
   const ta = h('textarea', { className: 'w-text', value: text, placeholder: '여기에 쓰세요', 'aria-label': '본문', spellcheck: false });
   const margin = h('aside', { className: 'margin', 'aria-label': '메모' });
   const total = h('span', { className: 'count' });
-  const sel = btn('문장 메모', () => add('sentence'));
-  const memoBtn = btn('메모', () => listSheet());
-  const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, btn('문단 메모', () => add('paragraph')), memoBtn,
-    btn('설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
+  const tool = (name, label, f) => { const t = h('span', {}, label), b = h('button', { type: 'button', onclick: f }, icon(name), t); b.label = t; return b; };
+  const sel = tool('line', '문장 메모', () => add('sentence'));
+  const memoBtn = tool('note', '메모', () => listSheet());
+  const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, tool('para', '문단 메모', () => add('paragraph')), memoBtn,
+    tool('book', '설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
   bar.addEventListener('pointerdown', e => e.preventDefault());
 
+  const sib = S.list('chapter', c.storyId);
+  const chapNav = sib.length > 1 && h('nav', { className: 'side', 'aria-label': '다른 글' }, sib.map(x => h('a', { href: '#c-' + x.id, 'aria-current': x.id === id && 'page' }, x.title || '제목 없음')));
+  // 쓰는 동안 위쪽 메뉴를 흐리게 했다가, 손을 멈추거나 마우스를 움직이면 되돌린다
+  const calm = on => app.firstElementChild?.classList.toggle('calm', on);
+  let calmTimer;
   function later() { clearTimeout(timer); pending = true; timer = setTimeout(flush, 400); }
   function flush() {
     clearTimeout(timer);
@@ -367,7 +429,7 @@ function write(id) {
     }
     mirror.replaceChildren(...kids, '\u200b');
     total.textContent = num(count(text)) + '자';
-    memoBtn.textContent = memos.length ? `메모 ${memos.length}` : '메모';
+    memoBtn.label.textContent = memos.length ? `메모 ${memos.length}` : '메모';
     memoBtn.disabled = !memos.length;
     place();
   }
@@ -449,7 +511,9 @@ function write(id) {
     memos = moveMemos(memos, text, ta.value, ta.selectionEnd);
     text = ta.value;
     paint(); later();
+    calm(true); clearTimeout(calmTimer); calmTimer = setTimeout(() => calm(false), 2500);
   });
+  ta.addEventListener('pointermove', () => calm(false));
   ta.addEventListener('click', () => {
     if (ta.selectionStart !== ta.selectionEnd) return;
     const p = ta.selectionStart, on = memos.filter(m => m.start != null && m.start < p && p < m.end);
@@ -457,7 +521,7 @@ function write(id) {
     paint();
     if (on.length) toast(on[0].text.slice(0, 80) || '빈 메모', '열기', () => wide.matches ? open(on[0].id) : listSheet(on.map(m => m.id)));
   });
-  const onSel = () => { if (document.activeElement === ta) sel.textContent = ta.selectionStart !== ta.selectionEnd ? '선택 메모' : '문장 메모'; };
+  const onSel = () => { if (document.activeElement === ta) sel.label.textContent = ta.selectionStart !== ta.selectionEnd ? '선택 메모' : '문장 메모'; };
   document.addEventListener('selectionchange', onSel);
   const ro = new ResizeObserver(() => place());
   ro.observe(mirror);
@@ -466,8 +530,8 @@ function write(id) {
   vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
-    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId }, s?.title || '목록'), h('span', { className: 'sp' }), chip(), btn('글자', viewSheet, 'text')),
-    title, h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
+    h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, s?.title || '목록')), h('span', { className: 'sp' }), chip(), ibtn('text', '글자 모양', viewSheet)),
+    chapNav, title, h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
   paint();
   document.fonts?.ready.then(place);
   if (!text && !title.value) title.focus();
@@ -536,14 +600,23 @@ function envSheet() {
     } catch { toast('여백에서 저장한 백업 파일이 아닙니다.'); }
   }
 }
-let offered = '';
+let offered = '', latest = null, checked = 0;
+const install = async () => { editor?.flush(); try { await latest.apply(); } catch { toast('업데이트를 시작하지 못했습니다. 다시 눌러 주세요.'); } };
+const updateLabel = () => N.kind === 'desktop' ? '다시 시작해 설치' : '받기';
+// 알림을 놓쳐도 첫 화면에 계속 남아 있는 안내
+const updateBar = () => h('div', { id: 'update', className: 'row', hidden: !latest }, h('span', { className: 'sp' }, latest ? `새 버전 ${latest.version}이 나왔습니다.` : ''), btn(updateLabel(), install, 'main'));
 function offer(u) {
-  if (!u || offered === u.version) return;
+  if (!u) return;
+  latest = u;
+  document.getElementById('update')?.replaceWith(updateBar());
+  if (offered === u.version) return;
   offered = u.version;
   editor?.flush();
-  toast(`새 버전 ${u.version}이 나왔습니다.`, N.kind === 'desktop' ? '다시 시작해 설치' : '받기', async () => { offered = ''; editor?.flush(); await u.apply(); });
+  toast(`새 버전 ${u.version}이 나왔습니다.`, updateLabel(), install);
 }
 async function update(ask) {
+  if (!ask && Date.now() - checked < 6e5) return;
+  checked = Date.now();
   try {
     const u = await N.checkUpdate();
     if (ask) offered = '';
@@ -585,7 +658,7 @@ function route() {
   scrollTo(0, 0);
 }
 S.onChange((ids, from) => {
-  if (from !== 'drive' && from !== 'tab') return;
+  if (from !== 'drive' && from !== 'tab' && from !== 'inbox') return;
   if (editor) { if (ids.includes(editor.id)) editor.remote(); return; }
   redraw();
 });
@@ -633,7 +706,11 @@ if (N.isApp) {
   N.onUpdateReady(offer);
   // PC 앱을 닫을 때 마지막 글까지 드라이브에 올리고 끝낸다
   N.onClosing(async () => { editor?.flush(); await D.settle(); });
-  if (N.kind === 'android') { setTimeout(update, 5000); setInterval(update, 6 * 36e5); }
+  setTimeout(update, 5000);
+  setInterval(update, 36e5);
+  // 앱을 껐다 켜지 않고 다시 열기만 해도 확인한다
+  document.addEventListener('visibilitychange', () => document.hidden || update());
+  addEventListener('focus', () => update());
   takeShared();
   self.yeobaekShared = takeShared;
   // 안드로이드 뒤로 가기: 열린 창 → 앞 화면 → 앱 내리기

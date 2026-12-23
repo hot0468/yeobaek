@@ -1,0 +1,147 @@
+// 받은함에 들어온 내용을 작품에 넣는다. 원래 글을 바꿀 때는 언제나 고치기 전 글을 휴지통에 남긴다.
+import * as S from './store.js';
+import { toCards, toChapters, looksLikeSettings, clean, cleanText } from './importer.js';
+import { moveMemos } from './text.js';
+
+const KINDS = ['인물', '장소', '세계관', '줄거리', '기타'];
+const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|글|이어쓰기|부분수정|메모|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
+const PART = /^\s*(?:#{1,6}\s*)?\**[[【]?\s*(원문|수정|메모)\s*[\]】]?\**\s*[:：]?\**\s*(.*)$/;
+const norm = t => (t || '').normalize('NFC').replace(/[\s"'“”‘’「」『』<>《》〈〉]/g, '').toLowerCase();
+
+// 사용법. 문서 맨 위에 적어 두면 AI가 문서를 열었을 때 형식을 알 수 있다.
+export const GUIDE = [
+  '이 안내 줄들은 지우지 말고, 맨 아래에 이어서 쓰세요. 여백 앱이 읽고 작품에 자동으로 넣은 뒤 비웁니다.',
+  '맨 앞에 "# 작품: 작품 제목"을 쓰고, 아래 제목 가운데 맞는 것을 골라 그 밑에 내용을 씁니다. 제목은 "원고" 문서에 적힌 그대로 써야 합니다.',
+  '"## 글: 제목"은 새 글을 넣거나 같은 제목의 글 전체를 바꿉니다. 바꿀 때는 줄이거나 생략하지 말고 전문을 씁니다.',
+  '"## 이어쓰기: 글 제목"은 그 글 끝에 붙입니다.',
+  '"## 부분수정: 글 제목"은 아래에 "### 원문"과 "### 수정"을 짝지어 여러 번 쓸 수 있습니다. 원문은 글에 있는 그대로 옮깁니다.',
+  '"## 메모: 글 제목"은 아래에 "### 원문"과 "### 메모"를 짝지어 씁니다. 본문은 바뀌지 않고 그 문장에 메모가 붙습니다.',
+  '"## 인물: 이름", "## 장소: 이름", "## 세계관: 이름", "## 줄거리: 이름", "## 기타: 이름"은 설정 카드를 만들거나 같은 이름의 카드를 바꿉니다.'
+];
+
+export function parse(raw) {
+  const out = [{ type: null, level: 0, lines: [] }];
+  for (const l of raw.replace(/\r\n?/g, '\n').split('\n')) {
+    const m = l.match(HEAD), cur = out.at(-1);
+    if (m && !((cur.type === '메모' || cur.type === '부분수정') && m[1].length > cur.level && m[2] === '메모')) out.push({ type: m[2], level: m[1].length, name: m[3].replace(/\*\*/g, '').trim(), lines: [] });
+    else cur.lines.push(l);
+  }
+  return out.map(b => ({ ...b, body: b.lines.join('\n').trim() })).filter(b => b.type || b.body);
+}
+function pairs(body, key) {
+  const out = [];
+  let cur = null, at = null;
+  for (const l of body.split('\n')) {
+    const m = l.match(PART);
+    if (m && (m[1] === '원문' || m[1] === key) && (/^\s*#/.test(l) || !m[2] || /[:：]/.test(l))) {
+      if (m[1] === '원문') out.push(cur = { from: [], to: [] });
+      at = m[1] === '원문' ? 'from' : 'to';
+      if (cur && m[2]) cur[at].push(m[2]);
+    } else if (cur) cur[at].push(l);
+  }
+  return out.map(p => ({ from: cleanText(p.from.join('\n')), to: cleanText(p.to.join('\n')) })).filter(p => p.from);
+}
+// 줄바꿈이나 따옴표 모양이 달라도 원문을 찾는다. 한 곳에서만 나올 때만 돌려준다.
+export function locate(text, quote) {
+  const src = quote.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/["“”]/g, '["“”]').replace(/['‘’]/g, "['‘’]").replace(/…|\\\.\\\.\\\./g, '(?:…|\\.\\.\\.)')).join('\\s+');
+  if (!src) return null;
+  const all = [...text.matchAll(new RegExp(src, 'g'))];
+  return all.length === 1 ? [all[0].index, all[0].index + all[0][0].length] : null;
+}
+const CUT = /\(?\s*(?:중략|이하\s*(?:동일|생략)|나머지는?\s*(?:동일|그대로)|기존과\s*동일)\s*\)?/;
+const hash = t => { let a = 5381, b = 52711; for (let i = 0; i < t.length; i++) { a = (a * 33) ^ t.charCodeAt(i); b = (b * 31) ^ t.charCodeAt(i); } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+
+export function pickStory(raw) {
+  const list = S.list('story'), own = list.filter(s => s.id !== 'guide'), named = parse(raw).find(b => b.type === '작품');
+  if (named) return { story: list.find(s => norm(s.title) === norm(named.name)), name: named.name };
+  return own.length === 1 ? { story: own[0] } : { ask: true };
+}
+
+// 결과: { ask: true }이면 어느 작품인지 알 수 없어 아무것도 하지 않은 것이다
+export function apply(raw, now = Date.now()) {
+  const pick = pickStory(raw);
+  if (pick.ask) return { ask: true };
+  const key = hash(raw), log = [];
+  let n = 0;
+  // 두 기기가 동시에 처리해도 같은 문서가 되도록 내용에서 id를 만든다
+  const id = () => 'in' + key + (n++).toString(36);
+  const put = d => S.put(d, 'inbox');
+  const make = d => { const i = id(); if (!S.get(i)) put({ id: i, created: now, ...d }); return S.get(i); };
+  let story = pick.story;
+  const enter = name => { story = S.list('story').find(s => norm(s.title) === norm(name)) || make({ type: 'story', title: name, color: ['쪽', '연지', '치자', '쑥', '먹', '가지', '하늘', '살구'][S.list('story').length % 8], touched: now }); };
+  const next = type => (S.list(type, story.id).at(-1)?.order || 0) + 1;
+  const stamp = new Date(now).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  const keep = d => { const i = id(); if (!S.get(i)) put({ ...d, id: i, title: `${d.title} (${stamp} 고치기 전)`, deleted: true }); };
+  const chapter = name => S.list('chapter', story.id).find(c => norm(c.title) === norm(name));
+  const add = (title, text) => { make({ type: 'chapter', storyId: story.id, title, text, memos: [], order: next('chapter') }); log.push(`글 '${title || '제목 없음'}' 추가`); };
+  const change = (c, text, what) => {
+    if (text === c.text) return;
+    keep(c);
+    put({ ...S.get(c.id), text, memos: moveMemos(c.memos, c.text, text, text.length) });
+    log.push(`글 '${c.title}' ${what}`);
+  };
+  const card = (kind, title, text, append) => {
+    const old = S.list('card', story.id).find(c => c.kind === kind && norm(c.title) && norm(c.title) === norm(title));
+    if (!old) { make({ type: 'card', storyId: story.id, kind, title, text, order: next('card') }); log.push(`${kind} '${title}' 추가`); return; }
+    if (append ? old.text.includes(text) : old.text === text) return;
+    keep(old);
+    put({ ...S.get(old.id), text: append ? (old.text.trimEnd() + '\n\n' + text).trim() : text });
+    log.push(`${kind} '${title}' ${append ? '덧붙임' : '바꿈'}`);
+  };
+  const lost = (name, what, list) => { add(`${name} (넣지 못한 ${what})`, list.map(p => `원문: ${p.from}\n\n${what}: ${p.to}`).join('\n\n* * *\n\n')); };
+
+  for (const b of parse(raw)) {
+    if (b.type === '작품') { enter(b.name); if (!b.body) continue; }
+    if (!story) continue;
+    if (!b.type || b.type === '작품') {
+      if (looksLikeSettings(b.body)) toCards(b.body).forEach(c => card(c.kind, c.title, c.text, true));
+      else if (b.type || parse(raw).length === 1) toChapters(b.body).forEach(c => add(c.title, c.text));
+      continue;                                                       // 형식 앞의 인사말은 넣지 않는다
+    }
+    if (KINDS.includes(b.type)) { const t = clean(b.body); if (t) card(b.type, b.name, t); continue; }
+    const c = chapter(b.name);
+    if (b.type === '글' || b.type === '이어쓰기') {
+      const t = cleanText(b.body);
+      if (!t) continue;
+      if (!c) add(b.name, t);
+      else if (b.type === '이어쓰기') { if (!c.text.trimEnd().endsWith(t)) change(c, c.text.trimEnd() + '\n\n' + t, '이어 씀'); }
+      // AI가 중간을 생략하고 보낸 글로 원고를 덮어쓰지 않는다
+      else if (CUT.test(t) && !CUT.test(c.text) || c.text.length > 300 && t.length < c.text.length * .6) { if (!chapter(`${c.title} (확인 필요)`)) add(`${c.title} (확인 필요)`, t); }
+      else change(c, t, '바꿈');
+      continue;
+    }
+    const what = b.type === '메모' ? '메모' : '수정', list = pairs(b.body, what), miss = [];
+    if (!c) { if (list.length) lost(b.name, what, list); continue; }
+    let text = c.text, memos = c.memos, done = 0;
+    for (const p of list) {
+      const r = locate(text, p.from);
+      if (!r) { if (!(what === '수정' && p.to && locate(text, p.to))) miss.push(p); continue; }
+      if (what === '메모') {
+        if (!p.to || memos.some(m => m.start === r[0] && m.end === r[1] && m.text === p.to)) continue;
+        memos = [...memos, { id: 'm' + key + (n++).toString(36), start: r[0], end: r[1], quote: text.slice(...r), text: p.to }];
+      } else {
+        const t = text.slice(0, r[0]) + p.to + text.slice(r[1]);
+        memos = moveMemos(memos, text, t, r[0] + p.to.length);
+        text = t;
+      }
+      done++;
+    }
+    if (done) {
+      if (what === '수정') keep(c);
+      put({ ...S.get(c.id), text, memos });
+      log.push(`글 '${c.title}' ${what === '메모' ? `메모 ${done}개 붙임` : `${done}곳 고침`}`);
+    }
+    if (miss.length) lost(c.title, what, miss);
+  }
+  if (story) put({ ...S.get(story.id), touched: now });
+  return { log, story: story?.id };
+}
+
+// AI가 읽을 원고. 작품마다 구글 문서 하나로 올린다.
+export function manuscript(s) {
+  const cs = S.list('card', s.id), out = [`[여백 원고] "${s.title}"의 읽기용 사본입니다. 여기를 고쳐도 앱에는 들어가지 않으니, 고칠 내용은 "여백 받은함" 문서에 적어 주세요.`, `# 작품: ${s.title}`];
+  for (const k of KINDS) for (const c of cs.filter(x => x.kind === k)) out.push(`## ${k}: ${c.title}\n${c.text}`);
+  for (const c of S.list('chapter', s.id)) out.push(`## 글: ${c.title}\n${c.text}`);
+  const text = out.join('\n\n');
+  return { text, hash: hash(text) };
+}

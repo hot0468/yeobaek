@@ -78,11 +78,14 @@ export function toCards(raw) {
   return out;
 }
 
+// 소설 본문: 장면 나눔 줄은 살린다
+export const cleanText = t => clean(t.replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '＊')).replace(/^＊$/gm, '* * *').replace(/^(?:\* \* \*\s*)+|(?:\s*\* \* \*)+$/g, '').trim();
+
 export function toChapters(raw) {
   const list = sections(raw).map(s => s.level === 7 ? { ...s, level: 0, bold: true } : s);
   const heads = list.filter(s => s.level), lv = [1, 2, 3, 4, 5, 6].find(n => heads.filter(s => s.level === n).length > 1) || heads[0]?.level;
   const out = [];
-  const tidy = t => clean(t.replace(/^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/gm, '＊')).replace(/^＊$/gm, '* * *').replace(/^(?:\* \* \*\s*)+|(?:\s*\* \* \*)+$/g, '').trim();
+  const tidy = cleanText;
   for (const s of list) {
     if (lv && s.level === lv) out.push({ title: s.title, text: s.body });
     else if (s.level && s.level < lv) continue;                       // 작품 전체 제목
