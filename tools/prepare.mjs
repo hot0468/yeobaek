@@ -5,7 +5,7 @@ const root = path.resolve(import.meta.dirname, '..'), dist = path.join(root, 'di
 const version = process.env.APP_VERSION || 'dev', repo = process.env.GITHUB_REPOSITORY || '';
 fs.rmSync(dist, { recursive: true, force: true });
 fs.cpSync(path.join(root, 'www'), dist, { recursive: true });
-const FONTS = { 'gowun-batang': [400, 700], 'gowun-dodum': [400], hahmlet: [600], 'ibm-plex-sans-kr': [400, 600], 'nanum-myeongjo': [400, 700], 'noto-serif-kr': [400, 600] };
+const FONTS = { 'gowun-batang': [400, 700], 'gowun-dodum': [400], 'ibm-plex-sans-kr': [400, 600], 'nanum-myeongjo': [400, 700], 'noto-serif-kr': [400, 600] };
 const out = path.join(dist, 'fonts');
 fs.mkdirSync(out);
 let css = '';

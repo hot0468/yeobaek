@@ -31,8 +31,8 @@ function h(tag, props = {}, ...kids) {
 }
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
 const ICONS = {
-  inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
-  plus: 'M12 5v14M5 12h14', back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5', line: 'M4 7h16M4 12h9M4 17h6M18 13v7M14.5 16.5h7', para: 'M4 6h16M4 10h16M4 14h8M18 13v7M14.5 16.5h7', note: 'M5 5h14v10h-6l-4 4v-4H5z', book: 'M5 5.5h5.5L12 7l1.5-1.5H19V18h-5.5L12 19.5 10.5 18H5zM12 7v12'
+  find: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  back: 'M14.5 5L8 12l6.5 7', text: 'M4 18L8.5 6 13 18M5.5 14h6M15 18l2.75-7.5L20.5 18M16 15.5h3.5'
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -42,7 +42,7 @@ function icon(name) {
 const ibtn = (name, label, onclick, cls = '') => h('button', { type: 'button', className: 'icon ' + cls, title: label, 'aria-label': label, onclick }, icon(name));
 const count = t => (t || '').replace(/\n/g, '').length;
 const num = n => n.toLocaleString('ko-KR');
-const when = t => new Date(t).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' });
+const when = t => { const d = new Date(t), n = new Date(); return d.toDateString() === n.toDateString() ? d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) : `${d.getFullYear() === n.getFullYear() ? '' : d.getFullYear() + '.'}${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
 const go = x => { location.hash = x; };
 const tint = s => ({ '--c': COLORS[s?.color] || COLORS.쪽, '--on': LIGHT.includes(s?.color) ? '#1c1d21' : '#fff' });
 function grow(t) { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }
@@ -83,7 +83,7 @@ function applyPrefs() {
 function chipText() {
   if (PREVIEW) return '미리보기';
   const s = D.state().status;
-  return { off: '드라이브 연결', expired: '드라이브 다시 연결', connecting: '로그인 중', syncing: '저장 중', ready: '드라이브에 저장됨', offline: '오프라인, 기기에 저장됨', error: '드라이브 저장 실패' }[s];
+  return { off: '드라이브 연결', expired: '드라이브 다시 연결', connecting: '로그인 중', syncing: '저장 중', ready: '저장됨', offline: '오프라인', error: '드라이브 저장 실패' }[s];
 }
 const chip = () => btn(chipText(), () => {
   const s = D.state();
@@ -106,7 +106,7 @@ const soon = () => { clearTimeout(syncTimer); syncTimer = setTimeout(() => { edi
 
 /* 첫 화면: 쌓아 둔 책. 많이 쓸수록 책이 두꺼워진다 */
 function home() {
-  const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾기', oninput: draw });
+  const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾을 말', hidden: true, oninput: draw });
   const out = h('div', { className: 'out' });
   function draw() {
     const q = find.value.trim();
@@ -114,17 +114,16 @@ function home() {
     const st = S.list('story');
     const last = S.list('chapter').filter(c => { const s = S.get(c.storyId); return s && !s.deleted && s.id !== 'guide'; }).sort((a, b) => b.updated - a.updated)[0];
     out.replaceChildren(last ? h('a', { className: 'resume', href: '#c-' + last.id, style: tint(S.get(last.storyId)) },
-      h('small', {}, '이어 쓰기'), h('strong', {}, last.title || '제목 없음'), h('span', {}, last.text.trim().slice(-90) || '빈 글'), h('small', {}, `${S.get(last.storyId).title || '제목 없음'}, ${when(last.updated)}`)) : '',
+      h('small', {}, '이어 쓰기'), h('strong', {}, last.title || '제목 없음'), h('span', {}, last.text.trim().replace(/\s+/g, ' ').slice(-70).replace(/^\S*\s(?=.{20})/, '') || '빈 글')) : '',
     st.length ? h('ul', { className: 'pile' }, st.map(s => {
-      const ch = S.list('chapter', s.id), n = ch.reduce((a, c) => a + count(c.text), 0);
-      return h('li', {}, h('a', { href: '#s-' + s.id, style: { ...tint(s), '--thick': Math.round(76 + Math.min(110, Math.sqrt(n) * .55)) + 'px' } },
-        h('strong', {}, s.title || '제목 없음'),
-        h('span', {}, `${ch.length}편, ${num(n)}자`)));
-    })) : h('p', { className: 'empty' }, '아직 작품이 없습니다. 새 작품을 만들면 여기에 책으로 쌓입니다.'));
+      const ch = S.list('chapter', s.id);
+      return h('li', {}, h('a', { href: '#s-' + s.id, style: tint(s) }, h('strong', {}, s.title || '제목 없음'), h('small', {}, `${ch.length}편`)));
+    })) : h('p', { className: 'empty' }, '새 작품을 만들어 보세요.'));
   }
   draw();
   app.replaceChildren(h('main', { className: 'page home' },
-    h('header', { className: 'top' }, h('h1', {}, '여백'), chip(), h('span', { className: 'sp' }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
+    h('header', { className: 'top' }, chip(), h('span', { className: 'sp' }), ibtn('find', '찾기', () => { find.hidden = !find.hidden; find.hidden ? (find.value = '', draw()) : find.focus(); }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
+    h('h1', {}, '여백'),
     N.isApp && updateBar(), find, out,
     h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'))));
 }
@@ -154,7 +153,7 @@ function storySheet(s) {
     d.close(); soon();
     s ? route() : go('s-' + doc.id);
   } }, title,
-    h('fieldset', { className: 'colors' }, h('legend', {}, '표지 색'), Object.entries(COLORS).map(([k, v]) =>
+    h('fieldset', { className: 'colors' }, h('legend', {}, '메모와 표시 색'), Object.entries(COLORS).map(([k, v]) =>
       h('label', { style: { '--c': v } }, h('input', { type: 'radio', name: 'color', checked: k === color, onchange: () => (color = k) }), h('i'), k))),
     h('button', { className: 'main' }, s ? '저장' : '작품 만들기'));
   const d = sheet(s ? '작품 정보' : '새 작품', form);
@@ -167,27 +166,25 @@ function story(id, tab) {
   if (!s || s.deleted) return go('');
   const ch = S.list('chapter', id);
   const body = tab === 'k' ? cards(id) : ch.length
-    ? h('ol', { className: 'list' }, ch.map((c, i) => h('li', { className: 'chap' },
-        h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'),
-          h('span', {}, c.text.trim().slice(0, 80) || '빈 글'),
-          h('small', {}, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}` : ''}, ${when(c.updated)}`)),
+    ? h('ol', { className: 'chaps' }, ch.map((c, i) => h('li', { className: 'chap' },
+        h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'), h('small', {}, when(c.updated))),
         ibtn('more', `${c.title || '제목 없음'} 관리`, () => chapSheet(c, ch, i)))))
     : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
       h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => {
-        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 표지 색 바꾸기', () => { m.close(); storySheet(s); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+        const m = sheet(s.title || '제목 없음', h('div', { className: 'stack' }, btn('제목과 색 바꾸기', () => { m.close(); storySheet(s); }), btn('붙여넣어 가져오기', () => { m.close(); importSheet(id, 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn('휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
       })),
       h('h1', {}, s.title || '제목 없음'),
       h('p', {}, `${ch.length}편, ${num(ch.reduce((a, c) => a + count(c.text), 0))}자`)),
     h('nav', { className: 'tabs' },
-      h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글 ', h('small', {}, ch.length)),
-      h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정 ', h('small', {}, S.list('card', id).length))),
+      h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글'),
+      h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정')),
     body,
     tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
       const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
       go('c-' + c.id);
-    }, 'main'), btn('붙여넣어 가져오기', () => importSheet(id, 'chapter'))),
+    }, 'main')),
     tab === 'k' && h('div', { className: 'row foot' }, btn('붙여넣어 가져오기', () => importSheet(id, 'card'), 'main'))));
 }
 /* ChatGPT 같은 곳에서 정리한 내용을 나눠 담는다 */
@@ -333,6 +330,7 @@ function drop(doc, to) {
 function chapSheet(c, ch, i) {
   const swap = j => { const o = ch[j]; S.put({ ...c, order: o.order }); S.put({ ...o, order: c.order }); soon(); d.close(); route(); };
   const d = sheet(c.title || '제목 없음', h('div', { className: 'stack' },
+    h('p', { className: 'hint' }, `${num(count(c.text))}자${c.memos.length ? `, 메모 ${c.memos.length}개` : ''}`),
     i > 0 && btn('위로 옮기기', () => swap(i - 1)), i < ch.length - 1 && btn('아래로 옮기기', () => swap(i + 1)),
     btn('본문 복사', () => copy(c.text)),
     !PREVIEW && btn('TXT로 저장', () => save(`${c.title || '제목 없음'}.txt`, c.text)),
@@ -397,11 +395,11 @@ function write(id) {
   const ta = h('textarea', { className: 'w-text', value: text, placeholder: '여기에 쓰세요', 'aria-label': '본문', spellcheck: false });
   const margin = h('aside', { className: 'margin', 'aria-label': '메모' });
   const total = h('span', { className: 'count' });
-  const tool = (name, label, f) => { const t = h('span', {}, label), b = h('button', { type: 'button', onclick: f }, icon(name), t); b.label = t; return b; };
-  const sel = tool('line', '문장 메모', () => add('sentence'));
-  const memoBtn = tool('note', '메모', () => listSheet());
-  const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, tool('para', '문단 메모', () => add('paragraph')), memoBtn,
-    tool('book', '설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
+  const tool = (label, f) => { const t = h('span', {}, label), b = h('button', { type: 'button', onclick: f }, t); b.label = t; return b; };
+  const sel = tool('문장 메모', () => add('sentence'));
+  const memoBtn = tool('메모', () => listSheet());
+  const bar = h('div', { className: 'bar', role: 'toolbar', 'aria-label': '메모 도구' }, sel, tool('문단 메모', () => add('paragraph')), memoBtn,
+    tool('설정', () => { flush(); sheet('설정', cards(c.storyId)); }), total);
   bar.addEventListener('pointerdown', e => e.preventDefault());
 
   const sib = S.list('chapter', c.storyId);
@@ -531,7 +529,7 @@ function write(id) {
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
     h('header', { className: 'row w-top' }, h('a', { href: '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, s?.title || '목록')), h('span', { className: 'sp' }), chip(), ibtn('text', '글자 모양', viewSheet)),
-    chapNav, title, h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
+    chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
   paint();
   document.fonts?.ready.then(place);
   if (!text && !title.value) title.focus();
