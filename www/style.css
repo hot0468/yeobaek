@@ -47,7 +47,7 @@ code{overflow-wrap:anywhere;font-size:14px;flex:1 1 200px}
 .pile a:hover strong,.chap a:hover strong,.resume:hover strong{color:light-dark(#000,#fff)}
 .chap{display:flex;align-items:center}.chap .grip{margin:0 0 0 -13px;cursor:grab;touch-action:none;opacity:.35}.chap .grip:hover,.chap .grip:focus-visible{opacity:1}
 .lift{position:relative;z-index:1;background:var(--bg);border-radius:12px;box-shadow:0 6px 24px light-dark(#0002,#000a)}.lift .grip{cursor:grabbing;opacity:1}.chap button{margin-right:-14px;opacity:.55}
-.chaps,.cards{flex:1;padding-top:10px}
+.chaps,.cards{flex:1;padding-top:10px}.view{display:flex;justify-content:flex-end;margin:6px -6px -10px}
 button.chip{display:flex;align-items:center;gap:5px;padding:0 9px}button.chip svg{width:15px;height:15px}button.chip.syncing svg{animation:spin 1s linear infinite}@keyframes spin{to{rotate:360deg}}
 .back{display:flex;align-items:center;gap:2px;color:var(--dim);font-size:14px;min-height:44px;padding-right:8px}.back:hover{color:var(--ink)}
 .cover{padding-bottom:30px}.cover h1{margin:36px 0 6px}.cover p{color:var(--dim);font-size:13px}

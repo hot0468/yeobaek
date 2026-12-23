@@ -238,6 +238,10 @@ function storySheet(s) {
   title.focus();
 }
 
+/* 글 목록을 보는 방향. 처음에는 마지막 화가 위. 글의 실제 순서(원고 문서, 내보내기)는 바뀌지 않는다 */
+const newestFirst = () => D.ls.get('chapterView') !== 'old';
+const shown = list => newestFirst() ? [...list].reverse() : list;
+
 /* 작품 화면 */
 function story(id, tab) {
   const s = S.get(id);
@@ -245,10 +249,10 @@ function story(id, tab) {
   const ch = S.list('chapter', id);
   if (tab !== 'k' && isSingle(s)) return go('c-' + ch[0].id);
   const body = tab === 'k' ? cards(id) : ch.length
-    ? h('ol', { className: 'chaps' }, ch.map((c, i) => h('li', { className: 'chap', 'data-id': c.id },
+    ? h('ol', { className: 'chaps' }, shown(ch).map(c => h('li', { className: 'chap', 'data-id': c.id },
         ch.length > 1 && grip(c),
         h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'), h('small', {}, when(c.updated))),
-        ibtn('more', `${c.title || '제목 없음'} 관리`, () => { const now = S.list('chapter', id); chapSheet(S.get(c.id), now, now.findIndex(x => x.id === c.id)); }))))
+        ibtn('more', `${c.title || '제목 없음'} 관리`, () => { const now = shown(S.list('chapter', id)); chapSheet(S.get(c.id), now, now.findIndex(x => x.id === c.id)); }))))
     : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
@@ -258,6 +262,7 @@ function story(id, tab) {
     h('nav', { className: 'tabs' },
       h('a', { href: '#s-' + id, 'aria-current': tab !== 'k' && 'page' }, '글'),
       h('a', { href: '#k-' + id, 'aria-current': tab === 'k' && 'page' }, '설정')),
+    tab !== 'k' && ch.length > 1 && h('div', { className: 'view' }, btn(newestFirst() ? '마지막 화부터' : '첫 화부터', () => { D.ls.set('chapterView', newestFirst() ? 'old' : 'new'); route(); }, 'text', { title: '보는 순서 뒤집기' })),
     body,
     tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
       const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
@@ -418,8 +423,8 @@ let dragging = false;
 // 옮긴 글만 앞뒤 글 사이의 순서값을 받는다(다른 글까지 다시 저장하지 않으려고)
 function reorder(ol, id) {
   const ids = [...ol.children].map(x => x.dataset.id), i = ids.indexOf(id), a = S.get(ids[i - 1])?.order, b = S.get(ids[i + 1])?.order;
-  const order = a == null ? b - 1 : b == null ? a + 1 : (a + b) / 2;
-  if (order === a || order === b) ids.forEach((x, n) => S.put({ ...S.get(x), order: n + 1 }, 'local', true));
+  const step = newestFirst() ? -1 : 1, order = a == null ? b - step : b == null ? a + step : (a + b) / 2;
+  if (order === a || order === b) (newestFirst() ? [...ids].reverse() : ids).forEach((x, n) => S.put({ ...S.get(x), order: n + 1 }, 'local', true));
   else if (order !== S.get(id).order) S.put({ ...S.get(id), order }, 'local', true);
   soon();
 }
@@ -596,7 +601,7 @@ function write(id) {
   }
 
   const sib = S.list('chapter', c.storyId);
-  const chapNav = sib.length > 1 && h('nav', { className: 'side', 'aria-label': '다른 글' }, sib.map(x => h('a', { href: '#c-' + x.id, 'aria-current': x.id === id && 'page' }, x.title || '제목 없음')));
+  const chapNav = sib.length > 1 && h('nav', { className: 'side', 'aria-label': '다른 글' }, shown(sib).map(x => h('a', { href: '#c-' + x.id, 'aria-current': x.id === id && 'page' }, x.title || '제목 없음')));
   // 쓰는 동안 위쪽 메뉴를 흐리게 했다가, 손을 멈추거나 마우스를 움직이면 되돌린다
   const calm = on => app.firstElementChild?.classList.toggle('calm', on);
   let calmTimer;
