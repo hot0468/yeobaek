@@ -16,8 +16,12 @@ const KINDS = {
 };
 const FONTS = { 고운바탕: '"Gowun Batang"', 나눔명조: '"Nanum Myeongjo"', 본명조: '"Noto Serif KR"', 고운돋움: '"Gowun Dodum"', 플렉스산스: '"IBM Plex Sans KR"' };
 const prefs = { font: '고운바탕', size: 18, line: 1.9, width: 640, mode: 'auto', ...D.ls.get('prefs') };
-// 폰에서는 본문도 한 단계 작게 시작한다. 직접 바꾼 크기는 건드리지 않는다
-if (!prefs.v) { prefs.v = 2; if (prefs.size === 18 && matchMedia('(max-width:699px)').matches) prefs.size = 16; }
+// 처음 크기: PC 16, 폰 15. 예전 기본값을 그대로 쓰던 기기만 새 기본값으로 바꾸고, 직접 고른 크기는 그대로 둔다
+if ((prefs.v || 0) < 3) {
+  const phone = matchMedia('(max-width:699px)').matches;
+  if (prefs.size === 18 || (phone && prefs.size === 16)) prefs.size = phone ? 15 : 16;
+  prefs.v = 3;
+}
 
 /* 작은 도구들 */
 function h(tag, props = {}, ...kids) {
@@ -538,6 +542,7 @@ function write(id) {
     total.textContent = num(count(text)) + '자';
     memoBtn.label.textContent = memos.length ? `메모 ${memos.length}` : '메모';
     memoBtn.disabled = !memos.length;
+    app.firstElementChild?.classList.toggle('noted', memos.length > 0);
     place();
   }
   const order = () => [...memos].sort((a, b) => (a.start ?? 1e12) - (b.start ?? 1e12));
@@ -743,7 +748,7 @@ function viewControls() {
   const pick = (label, key, opts) => h('label', {}, label, h('select', { id: 'pf-' + key, onchange: e => { prefs[key] = e.target.value; applyPrefs(); } },
     opts.map(([v, t]) => h('option', { value: v, selected: prefs[key] === v }, t))));
   const range = (label, key, min, max, step) => h('label', {}, label, h('input', { type: 'range', id: 'pf-' + key, min, max, step, value: prefs[key], oninput: e => { prefs[key] = +e.target.value; applyPrefs(); } }));
-  return h('div', { className: 'controls' }, pick('글꼴', 'font', Object.keys(FONTS).map(k => [k, k])), range('글자 크기', 'size', 15, 26, 1),
+  return h('div', { className: 'controls' }, pick('글꼴', 'font', Object.keys(FONTS).map(k => [k, k])), range('글자 크기', 'size', 12, 26, 1),
     range('줄 간격', 'line', 1.5, 2.6, .1), range('글줄 너비', 'width', 420, 820, 20),
     pick('화면', 'mode', [['auto', '기기 설정 따름'], ['light', '밝게'], ['dark', '어둡게']]));
 }

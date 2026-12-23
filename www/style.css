@@ -5,7 +5,7 @@
 :root[data-mode=light]{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 var(--ui);overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 var(--ui);overflow-x:clip;word-break:keep-all;overflow-wrap:anywhere;-webkit-tap-highlight-color:transparent}
 h1,h2,h3,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}
 h1{font:400 26px/1.4 var(--serif)}h2,h3{font-weight:400}strong{font-weight:400}
 a{color:inherit;text-decoration:none}
@@ -71,7 +71,7 @@ code{overflow-wrap:anywhere;font-size:14px;flex:1 1 200px}
 /* 글쓰기 */
 .write{padding:10px 26px 130px;max-width:calc(var(--width) + 52px);margin:auto}
 .w-top{flex-wrap:nowrap;gap:0;margin-inline:-10px}.w-top .back span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.w-top button{flex:none}
-input.w-title:not([type=radio]){margin:34px 0 0;padding:0;min-height:0;background:none;border-radius:0;font:400 24px/1.5 var(--write);outline:none}
+input.w-title:not([type=radio]){margin:34px 0 0;padding:0;min-height:0;background:none;border-radius:0;font:400 21px/1.5 var(--write);outline:none}
 .w-date{margin:4px 0 30px;color:var(--dim);font-size:13px}
 .paper{display:grid}
 .mirror,.w-text{grid-area:1/1;margin:0;padding:0;border:0;font:var(--size)/var(--line) var(--write);letter-spacing:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;min-height:55vh;width:100%}
@@ -89,10 +89,11 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .w-top,.side,.bar>*{transition:opacity .4s}.calm .w-top,.calm .side{opacity:0}.calm .bar>:not(.marks){opacity:.4}
 .w-top:focus-within,.w-top:hover,.side:hover{opacity:1!important}
 .bar{position:fixed;inset:auto 0 0;display:flex;justify-content:center;align-items:center;gap:2px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));background:var(--bg);z-index:2}
-.bar button{padding:0 11px;min-height:46px;background:none;color:var(--dim);font-size:14px;white-space:nowrap}.bar button:hover:enabled{color:var(--ink)}
+.bar button{padding:0 11px;min-height:46px;background:none;color:var(--dim);font-size:13px;white-space:nowrap}.bar button:hover:enabled{color:var(--ink)}
 .marks{display:flex;justify-content:center;gap:4px}.bar .marks button{font:400 21px/1 var(--serif);min-width:50px;padding:0 8px;color:var(--ink)}
 @media(max-width:699px){.bar{flex-wrap:wrap}.marks{display:none;flex-basis:100%;gap:22px}.write:has(.w-text:focus) .marks{display:flex}}
 @media(min-width:700px){.marks{margin-right:18px}}
+.bar .marks button:nth-child(-n+2){padding-top:9px}.bar .marks button:nth-child(3){padding-bottom:12px}
 .count{min-width:56px;text-align:right;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .side,.margin{display:none}
 .memo{padding:2px 0 2px 14px;border-left:2px solid light-dark(color-mix(in oklab,var(--c) 55%,#fff),color-mix(in oklab,var(--c) 70%,#fff));background:var(--bg)}
@@ -100,9 +101,11 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .memo textarea{display:block;width:100%;overflow:hidden}.memo .text{font-size:13px;padding:0;min-height:40px}
 .memos{display:grid;gap:22px}
 @media(min-width:1080px){
-.write{max-width:calc(var(--width) + 340px)}
-.desk{display:grid;grid-template-columns:minmax(0,var(--width)) 230px;gap:58px}
-.margin{display:block;position:relative}
+/* 글은 늘 가운데. 메모가 있고 오른쪽 자리가 모자랄 때만 모자란 만큼 왼쪽으로 비킨다 */
+.write{--w:min(var(--width),100vw - 370px);max-width:calc(var(--w) + 52px);position:relative;left:0;transition:left .2s}
+.write.noted{left:calc(-1*max(0px,302px - (100vw - var(--w))/2))}
+.desk{position:relative}
+.margin{display:block;position:absolute;top:0;left:calc(100% + 46px);width:230px}
 .margin .memo{position:absolute;left:0;right:0;transition:top .15s}
 .margin textarea{background:none;border:0;padding:2px 0;font-size:14px;outline-offset:4px;border-radius:2px}
 .margin .text{display:none}.margin .memo:focus-within .text{display:block;min-height:32px}
@@ -144,7 +147,7 @@ button{min-height:44px}input:not([type=radio],[type=range],[type=checkbox]),sele
 .resume small,.pile small,.chap small,.list small,.cover p,.w-date,.cards h2 small,.who small,.colors legend,.colors label,.memo .quote,.memo .text,.count,button.text,button.chip{font-size:11.5px}
 .list span,.back,.hint,.log,.imp p{font-size:12.5px}.pile strong::before{width:6px;height:6px;margin-right:11px}
 .tabs a{padding:12px 4px}
-input.w-title:not([type=radio]){font-size:20px;min-height:0;margin-top:22px}.w-date{margin-bottom:22px}
+input.w-title:not([type=radio]){font-size:18px;min-height:0;margin-top:22px}.w-date{margin-bottom:22px}
 .bar button{font-size:12.5px;padding:0 10px;min-height:44px}.bar .marks button{font-size:21px}
 .sheet-in>header h2{font-size:16px}.sheet-in h3{font-size:12px}#toast{font-size:13px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
