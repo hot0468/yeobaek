@@ -37,6 +37,8 @@ code{overflow-wrap:anywhere;font-size:14px;flex:1 1 200px}
 .resume{display:grid;gap:3px;padding:0 0 26px;margin-bottom:8px;border-bottom:1px solid var(--rule)}
 .resume small{color:var(--dim);font-size:13px}.resume strong{font:400 19px/1.5 var(--serif)}
 .resume span{color:var(--dim);font:400 14px/1.7 var(--serif);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button.ver{display:inline-flex;align-items:center;gap:3px;background:none;min-height:40px;padding:0 10px;font-size:13px;color:var(--ink)}.ver svg{width:14px;height:14px;color:var(--dim)}
+.seg.wide{display:grid;grid-template-columns:auto auto 1fr}.seg.wide legend{min-width:36px}.vers [aria-current] span{font-weight:600}
 .shelf{display:flex;align-items:center;justify-content:space-between;margin:10px -8px 4px}.shelf [role=group]{display:flex}
 .shelf [role=group] button{display:block;min-height:44px;line-height:44px;padding:0 9px;background:none;color:var(--dim)}.shelf small{margin-left:5px;font-size:11px;color:var(--dim)}.shelf [aria-pressed=true]{color:var(--ink);font-weight:600}
 .offer{width:100%;margin:4px 0 6px;font-size:13px;text-align:left;padding:0 16px;color:var(--dim)}.offer:hover{color:var(--ink)}

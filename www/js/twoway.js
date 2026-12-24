@@ -2,6 +2,7 @@
 // 앱이 마지막으로 올린 글(base)과 지금 문서(now)를 줄 단위로 견줘, 달라진 줄만 고친다.
 import * as S from './store.js';
 import { snapshot } from './versions.js';
+import { cardsOf } from './editions.js';
 import { diff, moveRange, moveMemos } from './text.js';
 import { HEAD, KINDS, CUT, hash, apply, titleOf } from './inbox.js';
 
@@ -99,7 +100,7 @@ function edit(doc, edits) {
 
 const nameOf = d => key(d.type === 'story' ? titleOf(d) : d.title || '제목 없음').replace(/[\s*#]+$/, '') || '제목 없음';
 const headOf = d => (d.type === 'story' ? '작품' : d.type === 'chapter' ? '글' : d.kind) + ':' + nameOf(d);
-const items = s => [s, ...KINDS.flatMap(k => S.list('card', s.id).filter(c => c.kind === k)), ...S.list('chapter', s.id)];
+const items = s => [s, ...KINDS.flatMap(k => S.list('card', cardsOf(s)).filter(c => c.kind === k)), ...S.list('chapter', s.id)];
 
 const PART = 5e4;                                                     // 원고 문서 하나에 넣는 글자 수
 const cache = new Map();

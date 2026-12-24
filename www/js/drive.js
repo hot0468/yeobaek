@@ -112,7 +112,7 @@ async function listFiles() {
 const download = async id => (await call(`${API}/${id}?alt=media`)).json();
 
 async function upload(doc, fileId, folder) {
-  const kind = { story: '작품', chapter: '글', card: '설정', version: '이전 글' }[doc.type];
+  const kind = { story: '작품', chapter: '글', card: '설정', setver: '설정 버전', version: '이전 글' }[doc.type];
   const meta = { name: `${kind} ${doc.title || '제목 없음'}.json`, mimeType: 'application/json' };
   if (!fileId) Object.assign(meta, { parents: [folder], properties: { app: 'yeobaek', docId: doc.id, kind: doc.type } });
   const b = 'yb' + S.uid();
@@ -127,7 +127,7 @@ export function reconcile(L, R) {
   if (L.deleted && !R.deleted) return { take: R };
   if (R.deleted) return { keep: L };
   if (L.type === 'version') return { keep: L };
-  if (L.type === 'story') return R.updated > L.updated ? { take: R } : { keep: L };
+  if (L.type === 'story' || L.type === 'setver') return R.updated > L.updated ? { take: R } : { keep: L };
   if (L.title === R.title && L.text === R.text) {
     if (L.type === 'card') return { keep: L };
     const ids = new Set(L.memos.map(m => m.id));

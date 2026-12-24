@@ -1,5 +1,6 @@
 // 받은함에 들어온 내용을 작품에 넣는다. 원래 글을 바꿀 때는 언제나 고치기 전 글을 '이전 글'에 남긴다.
 import * as S from './store.js';
+import { titleOf, cardsOf, verName } from './editions.js';
 import { toCards, toChapters, looksLikeSettings, clean, cleanText } from './importer.js';
 import { moveMemos } from './text.js';
 import { snapshot } from './versions.js';
@@ -11,7 +12,9 @@ const norm = t => (t || '').normalize('NFC').replace(/[\s"'“”‘’「」『
 
 // 사용법. 문서 맨 위에 적어 두면 AI가 문서를 열었을 때 형식을 알 수 있다.
 // 제목을 아직 안 붙인 작품도 AI가 부를 수 있게 한다
-export const titleOf = s => s.title || '제목 없음';
+export { titleOf };
+// 버전까지 적은 이름이 먼저고, 작품 이름만 적었으면 가장 최근에 쓴 버전
+export const findStory = name => S.list('story').find(s => norm(titleOf(s)) === norm(name)) || S.list('story').find(s => norm(`${s.title} (${verName(s)})`) === norm(name)) || S.list('story').find(s => norm(s.title || '제목 없음') === norm(name));
 export const GUIDE = [
   '이 문서는 새 글과 새 작품을 넣는 곳입니다. 이미 있는 글과 설정을 고칠 때는 여기 말고 "원고"로 끝나는 문서에서 그 문장을 바로 고치세요.',
   '이 안내 줄들은 지우지 말고, 맨 아래에 이어서 쓰세요. 여백 앱이 읽고 작품에 자동으로 넣은 뒤 비웁니다.',
@@ -68,7 +71,7 @@ export const hash = t => { let a = 5381, b = 52711; for (let i = 0; i < t.length
 
 export function pickStory(raw) {
   const list = S.list('story'), own = list.filter(s => s.id !== 'guide'), named = parse(raw).find(b => b.type === '작품' || b.type === '단편');
-  if (named) return { story: list.find(s => norm(titleOf(s)) === norm(named.name)), name: named.name };
+  if (named) return { story: findStory(named.name), name: named.name };
   return own.length === 1 ? { story: own[0] } : { ask: true };
 }
 
@@ -83,8 +86,8 @@ export function apply(raw, now = Date.now()) {
   const put = d => S.put(d, 'inbox');
   const make = d => { const i = id(); if (!S.get(i)) put({ id: i, created: now, ...d }); return S.get(i); };
   let story = pick.story;
-  const enter = name => { story = S.list('story').find(s => norm(titleOf(s)) === norm(name)); if (story) return; log.push(`작품 '${name}' 만듦`); story = make({ type: 'story', title: name, color: ['쪽', '연지', '치자', '쑥', '먹', '가지', '하늘', '살구'][S.list('story').length % 8], touched: now }); };
-  const next = type => (S.list(type, story.id).at(-1)?.order || 0) + 1;
+  const enter = name => { story = findStory(name); if (story) return; log.push(`작품 '${name}' 만듦`); story = make({ type: 'story', title: name, color: ['쪽', '연지', '치자', '쑥', '먹', '가지', '하늘', '살구'][S.list('story').length % 8], touched: now }); };
+  const next = type => (S.list(type, type === 'card' ? cardsOf(story) : story.id).at(-1)?.order || 0) + 1;
   const keep = d => snapshot(d, 'AI가 고치기 전', id(), 'inbox');
   const chapter = name => S.list('chapter', story.id).find(c => norm(c.title) === norm(name));
   const add = (title, text) => { make({ type: 'chapter', storyId: story.id, title, text, memos: [], order: next('chapter') }); log.push(`글 '${title || '제목 없음'}' 추가`); };
@@ -95,8 +98,8 @@ export function apply(raw, now = Date.now()) {
     log.push(`글 '${c.title}' ${what}`);
   };
   const card = (kind, title, text, append) => {
-    const old = S.list('card', story.id).find(c => c.kind === kind && norm(c.title) && norm(c.title) === norm(title));
-    if (!old) { make({ type: 'card', storyId: story.id, kind, title, text, order: next('card') }); log.push(`${kind} '${title}' 추가`); return; }
+    const old = S.list('card', cardsOf(story)).find(c => c.kind === kind && norm(c.title) && norm(c.title) === norm(title));
+    if (!old) { make({ type: 'card', storyId: cardsOf(story), kind, title, text, order: next('card') }); log.push(`${kind} '${title}' 추가`); return; }
     if (append ? old.text.includes(text) : old.text === text) return;
     keep(old);
     put({ ...S.get(old.id), text: append ? (old.text.trimEnd() + '\n\n' + text).trim() : text });
@@ -106,7 +109,7 @@ export function apply(raw, now = Date.now()) {
 
   for (const b of parse(raw)) {
     if (b.type === '단편') {                                             // 한 편짜리: 작품과 글의 제목이 같다
-      const t = withoutTitle(b.name, cleanText(b.body)), had = S.list('story').some(s => norm(titleOf(s)) === norm(b.name));
+      const t = withoutTitle(b.name, cleanText(b.body)), had = !!findStory(b.name);
       enter(b.name);
       if (!had) { put({ ...S.get(story.id), single: true }); story = S.get(story.id); }
       const c = S.list('chapter', story.id)[0];
