@@ -4,6 +4,7 @@ import * as N from './native.js';
 import * as I from './inbox.js';
 import * as V from './editions.js';
 import * as F from './files.js';
+import * as B from './backup.js';
 import { versions, snapshot, beforeEdit } from './versions.js';
 import { toCards, toChapters, looksLikeSettings } from './importer.js';
 import { sentenceAt, paragraphAt, trim, moveMemos, moveRange } from './text.js';
@@ -220,7 +221,7 @@ const storyMenu = (s, ch) => {
     btn('새 버전으로 다시 쓰기', () => { m.close(); newVersionSheet(s); }), !alone && btn('다른 버전 보기', () => { m.close(); versionList(s); }),
     ch.length > 1 && btn('제목순으로 정렬', () => { m.close(); sortByTitle(s.id); }),
     isSingle(s) ? btn('여러 편으로 바꾸기', () => { m.close(); setSingle(s, false); }) : alone && ch.length === 1 && btn('단편으로 바꾸기', () => { m.close(); setSingle(s, true); }),
-    btn('붙여넣어 가져오기', () => { m.close(); importSheet(s.id, isSingle(s) ? 'card' : 'chapter'); }), !isSingle(s) && btn('텍스트 파일 가져오기', () => { m.close(); filesToStory(s.id); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn(alone ? '휴지통으로' : '이 버전을 휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+    btn('붙여넣어 가져오기', () => { m.close(); importSheet(s.id, isSingle(s) ? 'card' : 'chapter'); }), !isSingle(s) && btn('텍스트 파일 가져오기', () => { m.close(); filesToStory(s.id); }), btn('내보내기', () => { m.close(); exportSheet(s); }), btn(alone ? '휴지통으로' : '이 버전을 휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
 };
 
 /* 글 버전: 같은 작품을 1화부터 다시 쓸 때 */
@@ -560,19 +561,26 @@ function chapSheet(c, ch, i) {
     !PREVIEW && btn('TXT로 저장', () => save(`${c.title || '제목 없음'}.txt`, c.text)),
     btn('휴지통으로', () => { d.close(); drop(c); }, 'warn')));
 }
-function exportSheet(s, ch) {
-  const all = ch.map(c => `${c.title || '제목 없음'}\n\n${c.text}`).join('\n\n\n');
-  sheet('내보내기', h('div', { className: 'stack' }, btn('작품 전체 복사', () => copy(all)),
-    !PREVIEW && btn('작품 전체를 TXT로 저장', () => save(`${V.titleOf(s)}.txt`, all)),
-    h('p', { className: 'hint' }, '메모와 설정은 빼고 제목과 본문만 내보냅니다.')));
+function exportSheet(s) {
+  editor?.flush();
+  let what = 'text';
+  const out = () => B.storyText(S.get(s.id), what), name = () => `${V.titleOf(s)}${{ text: '', cards: ' (글과 설정)', memos: ' (메모까지)' }[what]}.txt`;
+  sheet('내보내기', h('div', { className: 'stack' }, radios('담을 것', 'ex', [['글만', 'text'], ['글과 설정', 'cards'], ['메모까지', 'memos']], v => (what = v)),
+    N.kind === 'android' && btn('파일로 보내기', () => send(name(), out()), 'main'),
+    !PREVIEW && btn('TXT 파일로 저장', () => save(name(), out()), N.kind === 'android' ? '' : 'main'), btn('전체 복사', () => copy(out())),
+    h('p', { className: 'hint' }, '이 버전의 글을 파일 하나에 담습니다. 사람에게 보내거나 AI 대화창에 첨부할 수 있습니다.')));
 }
 const copy = t => navigator.clipboard.writeText(t).then(() => toast('복사했습니다.'), () => toast('복사하지 못했습니다. 본문에서 직접 선택해 복사해 주세요.'));
+// text는 글이나 Blob. 윈도우 메모장에서도 한글과 줄이 바르게 보이게 한다
+const blobOf = t => t instanceof Blob ? t : new Blob(['\ufeff' + t.replace(/\r?\n/g, '\r\n')], { type: 'text/plain;charset=utf-8' });
 function save(name, text) {
-  if (N.kind === 'android') return N.saveText(name.replace(/[\\/:*?"<>|]/g, ' '), text).then(r => r.saved && toast('저장했습니다.'), () => toast('저장하지 못했습니다.'));
-  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' })), download: name.replace(/[\\/:*?"<>|]/g, ' ') });
+  name = B.fileName(name);
+  if (N.kind === 'android') return N.putFile('saveFile', name, blobOf(text)).then(r => r.saved && toast('저장했습니다.'), () => toast('저장하지 못했습니다.'));
+  const a = h('a', { href: URL.createObjectURL(blobOf(text)), download: name });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+const send = (name, text) => N.putFile('shareFile', B.fileName(name), blobOf(text)).catch(() => toast('보내기 창을 열지 못했습니다.'));
 
 /* 이전 글: 지금 글과 다른 문단을 칠해 보여 주고 되돌린다 */
 function history(ref, after) {
@@ -884,7 +892,19 @@ function write(id) {
       btn('지금 본문을 지우고 바꾸기', () => { d.close(); put(0, text.length, f.text); }, 'warn')));
   }
 
-  const onKey = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); } else if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog')) closeFind(); };
+  // 앞뒤 화로. 버튼, 밀기, Alt+화살표가 함께 쓴다
+  const near = step => { const list = S.list('chapter', c.storyId); return list[list.findIndex(x => x.id === id) + step]; };
+  function turn(step) {
+    const to = near(step);
+    if (!to) return sib.length > 1 && toast(step > 0 ? '마지막 글입니다.' : '첫 글입니다.');
+    slide = step > 0 ? 'next' : 'prev';
+    ta.blur();
+    location.replace('#c-' + to.id);
+  }
+  const turnBtn = (step, label) => near(step) ? h('button', { type: 'button', className: step > 0 ? 'next' : 'prev', title: `${label} (Alt+${step > 0 ? '→' : '←'})`, onclick: () => turn(step) }, h('small', {}, label), h('span', {}, near(step).title || '제목 없음')) : h('span', {});
+  const onKey = e => {
+    if (e.altKey && !e.ctrlKey && !e.shiftKey && /^Arrow(Left|Right)$/.test(e.key) && !document.querySelector('dialog')) { e.preventDefault(); if (!e.isComposing) turn(e.key === 'ArrowRight' ? 1 : -1); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); } else if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog')) closeFind(); };
   document.addEventListener('keydown', onKey);
   ta.addEventListener('compositionstart', () => (composing = true));
   ta.addEventListener('compositionend', () => (composing = false));
@@ -915,7 +935,7 @@ function write(id) {
     h('header', { className: 'row w-top' }, h('a', { href: isSingle(s) ? '#' : '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, isSingle(s) ? '책장' : s ? V.titleOf(s) : '목록')), h('span', { className: 'sp' }), chip(), s && V.family(s).length > 1 && ibtn('pages', '다른 버전 함께 보기', toggleRef), darkBtn(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
       const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), s && (sib.length > 1 || V.family(s).length > 1) && btn('다른 글 함께 보기', () => { m.close(); openRef(); }), btn('텍스트 파일을 본문에 넣기', () => { m.close(); fileIn(); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
     })),
-    chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
+    chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), sib.length > 1 && h('nav', { className: 'turn', 'aria-label': '앞뒤 글' }, turnBtn(-1, '이전 화'), turnBtn(1, '다음 화')), bar));
   if (s && refOn === V.root(s) && roomy.matches) openRef();
   paint();
   document.fonts?.ready.then(place);
@@ -949,11 +969,7 @@ function write(id) {
     const t = e.changedTouches[0], dx = t.clientX - from.x, dy = t.clientY - from.y, quick = Date.now() - from.at < 700;
     from = null;
     if (!quick || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2 || ta.selectionStart !== ta.selectionEnd || document.querySelector('dialog')) return;
-    const list = S.list('chapter', c.storyId), to = list[list.findIndex(x => x.id === id) + (dx < 0 ? 1 : -1)];
-    if (!to) return list.length > 1 && toast(dx < 0 ? '마지막 글입니다.' : '첫 글입니다.');
-    slide = dx < 0 ? 'next' : 'prev';
-    ta.blur();
-    location.replace('#c-' + to.id);
+    turn(dx < 0 ? 1 : -1);
   });
   if (slide) { main.classList.add('from-' + slide); slide = ''; setTimeout(() => main.classList.remove('from-next', 'from-prev'), 300); }
 
@@ -1022,20 +1038,19 @@ function envSheet() {
           h('p', { className: 'hint' }, '발급 방법은 README.md에 있습니다. 구글 클라우드의 승인된 리디렉션 URI에는 아래 주소를 넣으세요.'),
           h('div', { className: 'row' }, h('code', {}, D.redirectUri()), btn('주소 복사', () => copy(D.redirectUri()))),
           btn('구글드라이브 연결', () => { D.ls.set('client', cid.value.trim() || null); if (!D.connect()) toast('클라이언트 ID를 먼저 넣어 주세요.'); }, 'main'));
-  const file = h('input', { type: 'file', id: 'restore', accept: '.json,application/json', onchange: restore });
+  const file = h('input', { type: 'file', id: 'restore', accept: N.kind === 'android' ? '' : '.zip,.json', onchange: restore });
   const d = sheet('환경', h('div', { className: 'env' }, h('h3', {}, '구글드라이브'), h('div', { className: 'group' }, drive), h('h3', {}, '글자 모양'), h('div', { className: 'group' }, viewControls()),
     h('h3', {}, '백업'), h('div', { className: 'group stack' },
-      !PREVIEW && btn('전체 백업 파일 저장', () => save(`여백 백업 ${new Date().toLocaleDateString('sv')}.json`, JSON.stringify({ app: 'yeobaek', docs: S.all().map(r => r.doc).filter(x => !x.purged) }))),
-      h('label', {}, '백업 파일 불러오기', file), h('p', { className: 'hint' }, '이미 있는 글은 백업 쪽이 더 최신일 때만 바뀝니다.')),
+      !PREVIEW && btn('전체 백업 파일 저장', () => { editor?.flush(); save(`여백 백업 ${new Date().toLocaleDateString('sv')}.zip`, B.make()); }),
+      h('label', {}, '백업 파일 불러오기', file), h('p', { className: 'hint' }, '작품, 설정, 메모, 버전이 모두 들어갑니다. 불러올 때는 없거나 지운 것만 되살리고, 지금 있는 글은 백업 쪽이 더 최신일 때만 바뀝니다.')),
     N.isApp && h('h3', {}, '앱 버전'), N.isApp && h('div', { className: 'group row' }, h('span', { className: 'sp' }, N.info.version), btn('업데이트 확인', () => update(true)))));
   async function restore() {
-    try {
-      const b = JSON.parse(await file.files[0].text());
-      if (b.app !== 'yeobaek') throw 0;
-      let n = 0;
-      for (const x of b.docs) if (!S.get(x.id) || S.get(x.id).updated < x.updated) { S.put(x); n++; }
-      d.close(); soon(); route(); toast(`문서 ${n}개를 불러왔습니다.`);
-    } catch { toast('여백에서 저장한 백업 파일이 아닙니다.'); }
+    const f = file.files[0];
+    if (!f) return;
+    let docs;
+    try { docs = await B.read(f); } catch { file.value = ''; return toast('여백에서 저장한 백업 파일이 아닙니다.'); }
+    const n = B.restore(docs, old => snapshot(old, '백업 불러오기 전'));
+    d.close(); soon(); route(); toast(n ? `백업에서 ${n}개를 되살렸습니다.` : '이미 모두 있어서 바꾼 것이 없습니다.');
   }
 }
 let offered = '', latest = null, checked = 0;

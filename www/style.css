@@ -38,6 +38,7 @@ code{overflow-wrap:anywhere;font-size:14px;flex:1 1 200px}
 .resume small{color:var(--dim);font-size:13px}.resume strong{font:400 19px/1.5 var(--serif)}
 .resume span{color:var(--dim);font:400 14px/1.7 var(--serif);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 button.ver{display:inline-flex;align-items:center;gap:3px;background:none;min-height:40px;padding:0 10px;font-size:13px;color:var(--ink)}.ver svg{width:14px;height:14px;color:var(--dim)}
+.seg.wide:has(label:nth-of-type(3)){display:flex!important;flex-wrap:wrap}.seg.wide:has(label:nth-of-type(3)) span{padding-inline:14px}
 .seg.wide{display:grid;grid-template-columns:auto auto 1fr}.seg.wide legend{min-width:36px}.vers [aria-current] span{font-weight:600}
 .shelf{display:flex;align-items:center;justify-content:space-between;margin:10px -8px 4px}.shelf [role=group]{display:flex}
 .shelf [role=group] button{display:block;min-height:44px;line-height:44px;padding:0 9px;background:none;color:var(--dim)}.shelf small{margin-left:5px;font-size:11px;color:var(--dim)}.shelf [aria-pressed=true]{color:var(--ink);font-weight:600}
@@ -92,7 +93,7 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .finding .w-top{display:none}
 .vers button{display:flex;justify-content:space-between;align-items:baseline;gap:12px;width:100%;padding:12px 2px;background:none;text-align:left;border-radius:0;border-bottom:1px solid var(--rule)}.vers small{color:var(--dim);text-align:right}
 .old{max-height:46vh;overflow:auto;font:400 15px/1.8 var(--write);padding:14px 16px;background:var(--field);border-radius:12px}
-.w-top,.side,.bar>*{transition:opacity .4s}.calm .w-top,.calm .side{opacity:0}.calm .bar>:not(.marks){opacity:.4}
+.w-top,.side,.turn,.bar>*{transition:opacity .4s}.calm .w-top,.calm .side,.calm .turn{opacity:0}.calm .bar>:not(.marks){opacity:.4}
 .w-top:focus-within,.w-top:hover,.side:hover{opacity:1!important}
 .bar{position:fixed;inset:auto 0 0;display:flex;justify-content:center;align-items:center;gap:2px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));background:var(--bg);z-index:2}
 .bar button{padding:0 11px;min-height:46px;background:none;color:var(--dim);font-size:13px;white-space:nowrap}.bar button:hover:enabled{color:var(--ink)}
@@ -119,6 +120,10 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 @media(min-width:1400px){.side{display:grid;position:fixed;left:30px;top:100px;width:170px;max-height:calc(100vh - 190px);overflow:auto;font-size:13px}
 .side a{padding:6px 0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side a:hover,.side a[aria-current]{color:var(--ink)}}
 
+/* 앞뒤 화 */
+.turn{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:40px;padding-top:12px;border-top:1px solid var(--rule)}
+.turn button{display:grid;justify-items:start;gap:1px;min-height:52px;padding:6px 0;background:none;font-size:14px;text-align:left}.turn button.next{justify-items:end;text-align:right}
+.turn span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.turn small{color:var(--dim);font-size:12px}.turn button:hover span{text-decoration:underline;text-underline-offset:4px}
 /* 밀어서 넘기기 */
 .write{touch-action:pan-y pinch-zoom}
 .from-next :is(.w-title,.w-date,.desk){animation:from-next .22s ease-out}.from-prev :is(.w-title,.w-date,.desk){animation:from-prev .22s ease-out}

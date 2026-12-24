@@ -34,7 +34,16 @@ export async function request(url, opt = {}) {
   return r;
 }
 
-export const saveText = (name, text) => and('saveText', { name, text });
+// 휴대폰: 파일을 나눠 넘긴 다음 저장할 곳을 고르거나('saveFile') 다른 앱으로 보낸다('shareFile')
+export async function putFile(how, name, blob) {
+  const b = new Uint8Array(await blob.arrayBuffer()), step = 3e5, mime = blob.type.split(';')[0] || 'text/plain';
+  for (let i = 0; i === 0 || i < b.length; i += step) {
+    let t = '';
+    for (let k = i; k < Math.min(i + step, b.length); k += 8192) t += String.fromCharCode(...b.subarray(k, Math.min(k + 8192, i + step)));
+    await and('writeDraft', { name, data: btoa(t), first: i === 0 });
+  }
+  return and(how, { name, mime });
+}
 // 다른 앱에서 공유로 보낸 글을 한 번만 꺼낸다
 export const takeShared = async () => cap ? (await and('takeShared').catch(() => ({}))).text || '' : '';
 export const openUrl = url => and('openUrl', { url });
