@@ -119,6 +119,11 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 @media(min-width:1400px){.side{display:grid;position:fixed;left:30px;top:100px;width:170px;max-height:calc(100vh - 190px);overflow:auto;font-size:13px}
 .side a{padding:6px 0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side a:hover,.side a[aria-current]{color:var(--ink)}}
 
+/* 밀어서 넘기기 */
+.write{touch-action:pan-y pinch-zoom}
+.from-next :is(.w-title,.w-date,.desk){animation:from-next .22s ease-out}.from-prev :is(.w-title,.w-date,.desk){animation:from-prev .22s ease-out}
+@keyframes from-next{from{translate:36px;opacity:0}}@keyframes from-prev{from{translate:-36px;opacity:0}}
+
 /* 다른 버전 함께 보기 */
 .ref,.ref-sheet{display:grid;grid-template-rows:auto 1fr;gap:14px}
 .ref-pick{display:flex;gap:6px;align-items:center}.ref-pick select{font-size:13px;min-height:40px;padding:6px 10px;flex:1}

@@ -3,6 +3,7 @@ import * as D from './drive.js';
 import * as N from './native.js';
 import * as I from './inbox.js';
 import * as V from './editions.js';
+import * as F from './files.js';
 import { versions, snapshot, beforeEdit } from './versions.js';
 import { toCards, toChapters, looksLikeSettings } from './importer.js';
 import { sentenceAt, paragraphAt, trim, moveMemos, moveRange } from './text.js';
@@ -219,7 +220,7 @@ const storyMenu = (s, ch) => {
     btn('새 버전으로 다시 쓰기', () => { m.close(); newVersionSheet(s); }), !alone && btn('다른 버전 보기', () => { m.close(); versionList(s); }),
     ch.length > 1 && btn('제목순으로 정렬', () => { m.close(); sortByTitle(s.id); }),
     isSingle(s) ? btn('여러 편으로 바꾸기', () => { m.close(); setSingle(s, false); }) : alone && ch.length === 1 && btn('단편으로 바꾸기', () => { m.close(); setSingle(s, true); }),
-    btn('붙여넣어 가져오기', () => { m.close(); importSheet(s.id, isSingle(s) ? 'card' : 'chapter'); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn(alone ? '휴지통으로' : '이 버전을 휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
+    btn('붙여넣어 가져오기', () => { m.close(); importSheet(s.id, isSingle(s) ? 'card' : 'chapter'); }), !isSingle(s) && btn('텍스트 파일 가져오기', () => { m.close(); filesToStory(s.id); }), btn('내보내기', () => { m.close(); exportSheet(s, ch); }), btn(alone ? '휴지통으로' : '이 버전을 휴지통으로', () => { m.close(); drop(s, ''); }, 'warn')));
 };
 
 /* 글 버전: 같은 작품을 1화부터 다시 쓸 때 */
@@ -306,7 +307,7 @@ function story(id, tab) {
         ch.length > 1 && grip(c),
         h('a', { href: '#c-' + c.id }, h('strong', {}, c.title || '제목 없음'), h('small', {}, when(c.updated))),
         ibtn('more', `${c.title || '제목 없음'} 관리`, () => { const now = shown(S.list('chapter', id)); chapSheet(S.get(c.id), now, now.findIndex(x => x.id === c.id)); }))))
-    : h('p', { className: 'empty' }, '첫 글을 써 보세요.');
+    : h('div', { className: 'empty' }, h('p', {}, '첫 글을 써 보세요.'), btn('텍스트 파일 가져오기', () => filesToStory(id), 'text'));
   app.replaceChildren(h('main', { className: 'page', style: tint(s) },
     h('div', { className: 'cover' },
       h('div', { className: 'row' }, h('a', { href: '#', className: 'back' }, icon('back'), '책장'), h('span', { className: 'sp' }), chip(), ibtn('more', '작품 관리', () => storyMenu(s, ch))),
@@ -325,9 +326,19 @@ function story(id, tab) {
     }, 'main')),
     tab === 'k' && h('div', { className: 'row foot' }, btn('붙여넣어 가져오기', () => importSheet(id, 'card'), 'main'))));
 }
+/* 텍스트 파일: 작품에서는 파일마다 새 글로, 글 안에서는 본문에 넣는다 */
+async function readFiles(multiple) {
+  const r = await F.pick(multiple);
+  if (!r) return [];
+  if (r.bad.length) toast(`'${r.bad[0]}'${r.bad.length > 1 ? ` 등 ${r.bad.length}개` : ''}은(는) 텍스트 파일이 아니라서 읽지 못했습니다. txt로 저장해서 넣어 주세요.`);
+  const good = r.good.filter(f => f.text);
+  if (r.good.length && !good.length) toast('파일에 내용이 없습니다.');
+  return good;
+}
+const filesToStory = async id => { const f = await readFiles(true); if (f.length) importSheet(id, 'chapter', '', null, f); };
 /* ChatGPT 같은 곳에서 정리한 내용을 나눠 담는다 */
-function importSheet(storyId, type, given = '', after) {
-  let items = [], picked = false;
+function importSheet(storyId, type, given = '', after, files) {
+  let items = [], picked = false, cut = true;
   const src = h('textarea', { id: 'imp-src', rows: 6, value: given, placeholder: '정리한 내용을 여기에 붙여 넣으세요', 'aria-label': '가져올 내용', oninput: read });
   const out = h('div', { className: 'imports' }), done = h('div', { className: 'row foot' });
   const tabs = h('fieldset', { className: 'seg' }, h('legend', {}, '넣을 곳'), [['card', '설정'], ['chapter', '글']].map(([v, t]) =>
@@ -336,16 +347,16 @@ function importSheet(storyId, type, given = '', after) {
   const same = it => type === 'card' && S.list('card', home()).find(c => c.kind === it.kind && c.title.trim() && c.title.trim() === it.title.trim());
   function read() {
     if (!picked && given && src.value) { type = looksLikeSettings(src.value) ? 'card' : 'chapter'; tabs.querySelector(`[value=${type}]`).checked = true; }
-    items = src.value.trim() ? (type === 'card' ? toCards : toChapters)(src.value).map(x => ({ ...x, on: true })) : [];
+    items = files ? files.flatMap(f => cut && F.split(f.text) || [f]).map(x => ({ ...x, on: !x.skip })) : src.value.trim() ? (type === 'card' ? toCards : toChapters)(src.value).map(x => ({ ...x, on: true })) : [];
     out.replaceChildren(...items.map(row));
     total();
   }
   function row(it, i) {
     const note = h('small', {});
     const mark = () => { note.textContent = same(it) ? '같은 이름의 카드가 있어 그 뒤에 덧붙입니다' : ''; };
-    const el = h('div', { className: 'imp' },
+    const el = h('div', { className: it.on ? 'imp' : 'imp off' },
       h('div', { className: 'row' },
-        h('input', { type: 'checkbox', checked: true, id: 'imp-on-' + i, 'aria-label': (it.title || '제목 없음') + ' 가져오기', onchange: e => { it.on = e.target.checked; el.classList.toggle('off', !it.on); total(); } }),
+        h('input', { type: 'checkbox', checked: it.on, id: 'imp-on-' + i, 'aria-label': (it.title || '제목 없음') + ' 가져오기', onchange: e => { it.on = e.target.checked; el.classList.toggle('off', !it.on); total(); } }),
         h('input', { value: it.title, id: 'imp-t-' + i, placeholder: type === 'card' ? '이름' : '제목', 'aria-label': '제목', oninput: e => { it.title = e.target.value; mark(); } }),
         type === 'card' && h('select', { id: 'imp-k-' + i, 'aria-label': '종류', onchange: e => { it.kind = e.target.value; mark(); } }, Object.keys(KINDS).map(k => h('option', { value: k, selected: k === it.kind }, k)))),
       h('p', {}, it.text.length > 140 ? it.text.slice(0, 140) + '…' : it.text || '내용 없음'), note);
@@ -371,9 +382,10 @@ function importSheet(storyId, type, given = '', after) {
     location.hash.slice(1) === to ? route() : go(to);
     toast(`${type === 'card' ? '설정' : '글'} ${undo.length}개를 넣었습니다.`, '되돌리기', () => { undo.forEach(x => S.put(x)); soon(); route(); });
   }
-  const d = sheet('붙여넣어 가져오기', h('div', { className: 'stack' }, src, tabs, out, done));
+  const cutter = files?.some(f => F.split(f.text)) && h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'imp-cut', checked: true, onchange: e => { cut = e.target.checked; read(); } }), "'1화', '2장' 같은 제목 줄에서 나누기");
+  const d = sheet(files ? '텍스트 파일 가져오기' : '붙여넣어 가져오기', h('div', { className: 'stack' }, files ? cutter || '' : [src, tabs], out, done));
   read();
-  if (!given) src.focus();
+  if (!given && !files) src.focus();
 }
 // 다른 앱의 [공유]로 받은 글: 어느 작품에 넣을지 고른다
 function sharedSheet(text, after) {
@@ -623,6 +635,7 @@ let editor = null;
 const roomy = matchMedia('(min-width:1000px)');
 let refOn = '';                                                       // 옆에 펼쳐 둔 작품. 다음 글로 넘어가도 이어진다
 let refStory = '';
+let slide = '';                                                       // 밀어서 넘어온 방향
 function refBody(c) {
   const s = S.get(c.storyId), fam = V.family(s), at = S.list('chapter', s.id).findIndex(x => x.id === c.id);
   let from = fam.find(x => x.id === refStory) || fam.find(x => x.id !== s.id) || s;
@@ -851,6 +864,26 @@ function write(id) {
     set({ text: t, memos: moved });
     toast(`${n}곳을 바꿨습니다.`, '되돌리기', () => left ? toast('이 글의 이전 글 보기에서 되돌릴 수 있습니다.') : set(old));
   }
+  async function fileIn() {
+    const caret = ta.selectionStart, [f] = await readFiles(false);
+    if (!f || left) return;
+    const put = (from, to, body, name) => {
+      flush();
+      const old = { text, memos, title: title.value }, t = text.slice(0, from) + body + text.slice(to);
+      if (from !== to) snapshot(S.get(id), '파일로 바꾸기 전');
+      const set = (v, m) => { text = ta.value = v; memos = m; if (find) search(true); later(); flush(); paint(); };
+      if (name && !title.value.trim()) title.value = name;
+      set(t, moveMemos(memos, text, t, from + body.length));
+      toast(`'${f.title}' ${num(count(body))}자를 넣었습니다.`, '되돌리기', () => { if (left) return toast('이 글의 이전 글 보기에서 되돌릴 수 있습니다.'); title.value = old.title; set(old.text, old.memos); });
+    };
+    if (!text.trim()) return put(0, text.length, f.text, f.title);
+    const gap = (a, b) => a && b ? '\n\n' : '';
+    const d = sheet('어디에 넣을까요?', h('div', { className: 'stack' }, h('p', { className: 'got' }, f.text.length > 160 ? f.text.slice(0, 160) + '…' : f.text),
+      btn('맨 뒤에 붙이기', () => { d.close(); const end = text.trimEnd().length; put(end, text.length, gap(end, 1) + f.text); }, 'main'),
+      caret > 0 && caret < text.trimEnd().length && btn('커서 자리에 넣기', () => { d.close(); put(caret, caret, f.text); }),
+      btn('지금 본문을 지우고 바꾸기', () => { d.close(); put(0, text.length, f.text); }, 'warn')));
+  }
+
   const onKey = e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); openFind(); } else if (e.key === 'Escape' && !e.isComposing && !document.querySelector('dialog')) closeFind(); };
   document.addEventListener('keydown', onKey);
   ta.addEventListener('compositionstart', () => (composing = true));
@@ -880,7 +913,7 @@ function write(id) {
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
     h('header', { className: 'row w-top' }, h('a', { href: isSingle(s) ? '#' : '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, isSingle(s) ? '책장' : s ? V.titleOf(s) : '목록')), h('span', { className: 'sp' }), chip(), s && V.family(s).length > 1 && ibtn('pages', '다른 버전 함께 보기', toggleRef), darkBtn(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
-      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), s && (sib.length > 1 || V.family(s).length > 1) && btn('다른 글 함께 보기', () => { m.close(); openRef(); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
+      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), s && (sib.length > 1 || V.family(s).length > 1) && btn('다른 글 함께 보기', () => { m.close(); openRef(); }), btn('텍스트 파일을 본문에 넣기', () => { m.close(); fileIn(); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
     })),
     chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
   if (s && refOn === V.root(s) && roomy.matches) openRef();
@@ -901,6 +934,28 @@ function write(id) {
     place();
   }
   function toggleRef() { app.querySelector('.ref') ? closeRef() : openRef(); }
+
+  /* 왼쪽으로 밀면 다음 화, 오른쪽으로 밀면 이전 화. 화면 가장자리는 휴대폰의 뒤로 가기에 맡긴다 */
+  const main = app.firstElementChild;
+  let from = null;
+  const typing = () => document.activeElement === ta && vv && vv.height < screen.height * .7 && matchMedia('(orientation:portrait)').matches;
+  main.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    from = e.touches.length === 1 && t.clientX > 28 && t.clientX < innerWidth - 28 && !e.target.closest('.bar,.ref,.find,select') && !typing() ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+  }, { passive: true });
+  main.addEventListener('touchcancel', () => (from = null));
+  main.addEventListener('touchend', e => {
+    if (!from || e.touches.length) return (from = null);
+    const t = e.changedTouches[0], dx = t.clientX - from.x, dy = t.clientY - from.y, quick = Date.now() - from.at < 700;
+    from = null;
+    if (!quick || Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2 || ta.selectionStart !== ta.selectionEnd || document.querySelector('dialog')) return;
+    const list = S.list('chapter', c.storyId), to = list[list.findIndex(x => x.id === id) + (dx < 0 ? 1 : -1)];
+    if (!to) return list.length > 1 && toast(dx < 0 ? '마지막 글입니다.' : '첫 글입니다.');
+    slide = dx < 0 ? 'next' : 'prev';
+    ta.blur();
+    location.replace('#c-' + to.id);
+  });
+  if (slide) { main.classList.add('from-' + slide); slide = ''; setTimeout(() => main.classList.remove('from-next', 'from-prev'), 300); }
 
   /* 마지막에 보던 자리와 커서를 기기마다 기억한다 */
   const doc = document.documentElement, spot = (D.ls.get('spots') || {})[id];
