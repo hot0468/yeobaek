@@ -39,6 +39,7 @@ function h(tag, props = {}, ...kids) {
 }
 const btn = (label, onclick, cls = '', more = {}) => h('button', { type: 'button', className: cls, onclick, ...more }, label);
 const ICONS = {
+  pages: 'M4 5h7v14H4zM13 5h7v14h-7z',
   find: 'M10.5 4.5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15 15l5 5', inbox: 'M4 13l2.5-8h11L20 13v6H4zM4 13h4.5l1.5 2.5h4l1.5-2.5H20', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4', bin: 'M5 7h14M9 7V4.5h6V7M7 7l1 12.5h8L17 7', more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
   up: 'M6 14.5l6-6 6 6', down: 'M6 9.5l6 6 6-6', close: 'M7 7l10 10M17 7L7 17', moon: 'M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z', sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M18.4 5.6l-1.1 1.1M6.7 17.3l-1.1 1.1', sync: 'M19 8.5A7.5 7.5 0 0 0 5.3 9M5 15.5A7.5 7.5 0 0 0 18.7 15M19 4.5v4h-4M5 19.5v-4h4', drag: 'M6 9.5h12M6 14.5h12', back: 'M14.5 5L8 12l6.5 7',
 };
@@ -453,6 +454,7 @@ async function inboxSheet() {
     b.text ? h('p', { className: 'got' }, b.text.length > 300 ? b.text.slice(0, 300) + '…' : b.text) : h('p', { className: 'hint' }, '새로 들어온 내용이 없습니다.'),
     h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'auto', checked: auto(), onchange: e => { D.ls.set('auto', e.target.checked); if (e.target.checked && b.text) soonInbox(); } }), '들어온 내용을 자동으로 넣기'),
     b.text && auto() && h('p', { className: 'hint' }, '10초쯤 뒤 자동으로 넣습니다. 바로 넣으려면 아래를 누르세요.'),
+    btn('지금 확인', () => { body.closest('dialog').close(); toast('받은함과 원고 문서를 확인하는 중입니다.'); syncNow(); }),
     b.text && btn('가져오기', () => { body.closest('dialog').close(); takeInbox(); }, 'main'),
     log.length && h('h3', {}, '최근에 넣은 내용'), log.length && h('ul', { className: 'log' }, log.slice(0, 8).map(x => h('li', {}, `${x.t}, ${new Date(x.at).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`))),
     log.length && h('p', { className: 'hint' }, '고치기 전 글은 그 글의 ⋯에서 이전 글 보기로 되돌릴 수 있습니다.'),
@@ -617,6 +619,27 @@ function cards(storyId) {
 
 /* 글쓰기 화면 */
 let editor = null;
+/* 쓰면서 다른 버전이나 다른 글을 펼쳐 본다. 넓은 화면은 옆에, 좁은 화면은 아래 창에 */
+const roomy = matchMedia('(min-width:1000px)');
+let refOn = '';                                                       // 옆에 펼쳐 둔 작품. 다음 글로 넘어가도 이어진다
+let refStory = '';
+function refBody(c) {
+  const s = S.get(c.storyId), fam = V.family(s), at = S.list('chapter', s.id).findIndex(x => x.id === c.id);
+  let from = fam.find(x => x.id === refStory) || fam.find(x => x.id !== s.id) || s;
+  const text = h('div', { className: 'ref-text', tabIndex: 0 }), pick = h('select', { id: 'ref-c', 'aria-label': '볼 글', onchange: () => show(pick.value) });
+  const ver = fam.length > 1 && h('select', { id: 'ref-v', 'aria-label': '볼 버전', onchange: () => { from = S.get(ver.value); refStory = from.id; fill(); } }, fam.map(x => h('option', { value: x.id, selected: x.id === from.id }, V.verName(x))));
+  const show = i => { const d = S.get(i); text.textContent = d ? d.text || '빈 글입니다.' : '아직 글이 없습니다.'; text.scrollTop = 0; };
+  // 제목이 같은 글을 먼저, 없으면 같은 차례의 글을 편다
+  function fill() {
+    const list = S.list('chapter', from.id).filter(x => x.id !== c.id), key = t => t.replace(/\s/g, ''), t = key(S.get(c.id).title);
+    const hit = t && list.find(x => key(x.title) === t) || list[Math.min(Math.max(at, 0), list.length - 1)];
+    pick.replaceChildren(...list.map(x => h('option', { value: x.id, selected: x === hit }, x.title || '제목 없음')));
+    pick.hidden = !list.length;
+    show(hit?.id);
+  }
+  fill();
+  return [h('div', { className: 'ref-pick' }, ver, pick), text];
+}
 function write(id) {
   let c = S.get(id);
   if (!c || c.deleted) return go('');
@@ -856,13 +879,28 @@ function write(id) {
   vv?.addEventListener('resize', lift); vv?.addEventListener('scroll', lift);
 
   app.replaceChildren(h('main', { className: 'write', style: tint(s) },
-    h('header', { className: 'row w-top' }, h('a', { href: isSingle(s) ? '#' : '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, isSingle(s) ? '책장' : s ? V.titleOf(s) : '목록')), h('span', { className: 'sp' }), chip(), darkBtn(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
-      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
+    h('header', { className: 'row w-top' }, h('a', { href: isSingle(s) ? '#' : '#s-' + c.storyId, className: 'back' }, icon('back'), h('span', {}, isSingle(s) ? '책장' : s ? V.titleOf(s) : '목록')), h('span', { className: 'sp' }), chip(), s && V.family(s).length > 1 && ibtn('pages', '다른 버전 함께 보기', toggleRef), darkBtn(), ibtn('find', '찾기와 바꾸기', openFind), ibtn('more', '글 관리', () => {
+      const m = sheet(title.value || '제목 없음', h('div', { className: 'stack' }, btn('글자 모양', () => { m.close(); viewSheet(); }), btn('이전 글 보기', () => { m.close(); history(id); }), s && (sib.length > 1 || V.family(s).length > 1) && btn('다른 글 함께 보기', () => { m.close(); openRef(); }), btn('본문 복사', () => { copy(text); m.close(); }), isSingle(s) && btn('작품 관리', () => { m.close(); flush(); storyMenu(S.get(s.id), S.list('chapter', s.id)); })));
     })),
     chapNav, title, h('p', { className: 'w-date' }, new Date(c.created || c.updated).toLocaleDateString('ko-KR', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })), h('div', { className: 'desk' }, h('div', { className: 'paper' }, mirror, ta), margin), bar));
+  if (s && refOn === V.root(s) && roomy.matches) openRef();
   paint();
   document.fonts?.ready.then(place);
   if (!text && !title.value) title.focus();
+
+  function closeRef() { const p = app.querySelector('.ref'); refOn = ''; p?.remove(); app.firstElementChild.classList.remove('paired'); place(); }
+  function openRef() {
+    flush();
+    if (!roomy.matches) return sheet('함께 보기', h('div', { className: 'ref-sheet' }, refBody(S.get(id))));
+    app.querySelector('.ref')?.remove();
+    refOn = V.root(s);
+    const [pick, body] = refBody(S.get(id));
+    pick.append(ibtn('close', '함께 보기 닫기', closeRef));
+    app.firstElementChild.append(h('aside', { className: 'ref', 'aria-label': '함께 보는 글' }, pick, body));
+    app.firstElementChild.classList.add('paired');
+    place();
+  }
+  function toggleRef() { app.querySelector('.ref') ? closeRef() : openRef(); }
 
   /* 마지막에 보던 자리와 커서를 기기마다 기억한다 */
   const doc = document.documentElement, spot = (D.ls.get('spots') || {})[id];

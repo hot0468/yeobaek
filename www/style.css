@@ -50,7 +50,7 @@ button.ver{display:inline-flex;align-items:center;gap:3px;background:none;min-he
 .chap{display:flex;align-items:center}.chap .grip{margin:0 0 0 -13px;cursor:grab;touch-action:none;opacity:.35}.chap .grip:hover,.chap .grip:focus-visible{opacity:1}
 .lift{position:relative;z-index:1;background:var(--bg);border-radius:12px;box-shadow:0 6px 24px light-dark(#0002,#000a)}.lift .grip{cursor:grabbing;opacity:1}.chap button{margin-right:-14px;opacity:.55}
 .chaps,.cards{flex:1;padding-top:10px}.view{display:flex;justify-content:flex-end;margin:6px -6px -10px}
-button.chip{display:flex;align-items:center;gap:5px;padding:0 9px}button.chip svg{width:15px;height:15px}button.chip.syncing svg{animation:spin 1s linear infinite}@keyframes spin{to{rotate:360deg}}
+button.chip,button.chip:hover{display:flex;align-items:center;gap:5px;min-height:34px;padding:0 12px;border-radius:17px;background:var(--field)}button.chip svg{width:15px;height:15px}button.chip.syncing svg{animation:spin 1s linear infinite}@keyframes spin{to{rotate:360deg}}
 .back{display:flex;align-items:center;gap:2px;color:var(--dim);font-size:14px;min-height:44px;padding-right:8px}.back:hover{color:var(--ink)}
 .cover{padding-bottom:30px}.cover h1{margin:36px 0 6px}.cover p{color:var(--dim);font-size:13px}
 .tabs{display:flex;justify-content:center;gap:30px;border-bottom:1px solid var(--rule)}
@@ -108,8 +108,8 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .memos{display:grid;gap:22px}
 @media(min-width:1080px){
 /* 글은 늘 가운데. 메모가 있고 오른쪽 자리가 모자랄 때만 모자란 만큼 왼쪽으로 비킨다 */
-.write{--w:min(var(--width),100vw - 370px);max-width:calc(var(--w) + 52px);position:relative;left:0;transition:left .2s}
-.write.noted{left:calc(-1*max(0px,302px - (100vw - var(--w))/2))}
+.write{--w:min(var(--width),100vw - var(--pane,0px) - 370px);max-width:calc(var(--w) + 52px);position:relative;left:0;transition:left .2s}
+.write.noted{left:calc(-1*max(0px,302px - (100vw - var(--pane,0px) - var(--w))/2))}
 .desk{position:relative}
 .margin{display:block;position:absolute;top:0;left:calc(100% + 46px);width:230px}
 .margin .memo{position:absolute;left:0;right:0;transition:top .15s}
@@ -118,6 +118,15 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .margin .memo.on{border-left-color:var(--c)}}
 @media(min-width:1400px){.side{display:grid;position:fixed;left:30px;top:100px;width:170px;max-height:calc(100vh - 190px);overflow:auto;font-size:13px}
 .side a{padding:6px 0;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.side a:hover,.side a[aria-current]{color:var(--ink)}}
+
+/* 다른 버전 함께 보기 */
+.ref,.ref-sheet{display:grid;grid-template-rows:auto 1fr;gap:14px}
+.ref-pick{display:flex;gap:6px;align-items:center}.ref-pick select{font-size:13px;min-height:40px;padding:6px 10px;flex:1}
+.ref-text{overflow:auto;outline-offset:-2px;white-space:pre-wrap;font:calc(var(--size)*.94)/var(--line) var(--write);user-select:text;-webkit-user-select:text;overscroll-behavior:contain}
+.ref-sheet .ref-text{max-height:56dvh}
+body:has(.paired){--pane:clamp(300px,32vw,440px);padding-left:var(--pane)}
+.ref{position:fixed;left:0;top:0;bottom:0;width:var(--pane);padding:12px 24px 0;border-right:1px solid var(--rule);background:var(--bg);z-index:3}.ref .ref-text{padding-bottom:60px}
+.paired .side{display:none}.paired .bar{left:var(--pane)}
 
 /* 창 */
 dialog{color:var(--ink);background:var(--bg);border:0;padding:0;width:min(480px,100%);max-width:none;max-height:84dvh;margin:auto auto 0;border-radius:22px 22px 0 0;overflow:auto}
