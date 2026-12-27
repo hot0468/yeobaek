@@ -6,7 +6,7 @@ import { moveMemos } from './text.js';
 import { snapshot } from './versions.js';
 
 export const KINDS = ['인물', '장소', '세계관', '줄거리', '기타'];
-export const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|단편|글|이어쓰기|부분수정|메모|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
+export const HEAD = /^\s{0,3}(#{1,6})\s*\**\s*(작품|단편|글|이어쓰기|부분수정|메모|순서|인물|장소|세계관|줄거리|기타)\s*[:：]\s*(.+?)\s*\**\s*#*\s*$/;
 const PART = /^\s*(?:#{1,6}\s*)?\**[[【]?\s*(원문|수정|메모)\s*[\]】]?\**\s*[:：]?\**\s*(.*)$/;
 const norm = t => (t || '').normalize('NFC').replace(/[\s"'“”‘’「」『』<>《》〈〉]/g, '').toLowerCase();
 
@@ -25,6 +25,8 @@ export const GUIDE = [
   '"## 이어쓰기: 글 제목"은 그 글 끝에 붙입니다.',
   '"## 부분수정: 글 제목"은 아래에 "### 원문"과 "### 수정"을 짝지어 여러 번 쓸 수 있습니다. 원문은 글에 있는 그대로 옮깁니다.',
   '"## 메모: 글 제목"은 아래에 "### 원문"과 "### 메모"를 짝지어 씁니다. 본문은 바뀌지 않고 그 문장에 메모가 붙습니다.',
+  '"## 순서: 기준 글 제목" 아래에 옮길 글의 정확한 제목을 한 줄에 하나씩 원하는 순서로 쓰면 기준 글 바로 뒤로 옮깁니다. 맨 앞으로 옮길 때는 "## 순서: 맨 앞"을 씁니다.',
+  '순서 변경은 "# 작품: 작품 제목"과 "## 순서: 기준 글 제목"만 따로 넣습니다. 글과 메모는 그대로 두고, 목록에 없는 글의 상대적인 순서도 유지합니다.',
   '"## 인물: 이름", "## 장소: 이름", "## 세계관: 이름", "## 줄거리: 이름", "## 기타: 이름"은 설정 카드를 만들거나 같은 이름의 카드를 바꿉니다.'
 ];
 
@@ -75,8 +77,46 @@ export function pickStory(raw) {
   return own.length === 1 ? { story: own[0] } : { ask: true };
 }
 
+// 순서 변경은 별도의 받은함 명령이다. 모든 제목을 먼저 검증하고,
+ // 하나라도 찾지 못하거나 중복되면 글을 만들거나 바꾸지 않는다.
+function arrange(blocks) {
+  const fail = error => ({ error, log: [] });
+  if (blocks.length !== 2 || blocks[0].type !== '작품' || blocks[0].body || blocks[1].type !== '순서') return fail('순서 변경은 작품 제목 줄과 순서 명령만 따로 적어 주세요.');
+  const story = findStory(blocks[0].name);
+  if (!story) return fail(`작품 '${blocks[0].name}'을 찾지 못했습니다.`);
+  const spec = blocks[1], key = title => (title || '').normalize('NFC').trim();
+  const names = spec.body.split('\n').map(l => l.trim().replace(/^[-•]\s+/, '')).filter(Boolean);
+  if (!names.length) return fail('옮길 글 제목을 한 줄에 하나씩 적어 주세요.');
+  const chapters = S.list('chapter', story.id);
+  const resolve = name => chapters.filter(c => key(c.title || '제목 없음') === key(name));
+  const matches = [], ids = new Set();
+  for (const name of names) {
+    const found = resolve(name);
+    if (found.length !== 1) return fail(found.length ? `글 제목 '${name}'이 여러 개입니다. 제목을 구분해 주세요.` : `글 '${name}'을 찾지 못했습니다.`);
+    const c = found[0];
+    if (ids.has(c.id)) return fail(`글 '${name}'이 목록에 두 번 있습니다.`);
+    ids.add(c.id); matches.push(c);
+  }
+  let anchor = null;
+  if (key(spec.name) !== '맨 앞') {
+    const found = resolve(spec.name);
+    if (found.length !== 1) return fail(found.length ? `기준 글 '${spec.name}'이 여러 개입니다.` : `기준 글 '${spec.name}'을 찾지 못했습니다.`);
+    anchor = found[0];
+    if (ids.has(anchor.id)) return fail('기준 글을 옮길 목록에 함께 넣을 수 없습니다.');
+  }
+  const rest = chapters.filter(c => !ids.has(c.id)), at = anchor ? rest.findIndex(c => c.id === anchor.id) + 1 : 0;
+  const ordered = [...rest.slice(0, at), ...matches, ...rest.slice(at)];
+  if (ordered.every((c, i) => c.id === chapters[i].id)) return { log: ['이미 지정한 순서입니다.'], story: story.id };
+  ordered.forEach((c, i) => {
+    if (c.order !== i + 1) S.put({ ...S.get(c.id), order: i + 1 }, 'inbox', true);
+  });
+  return { log: [`글 ${matches.length}편의 순서를 바꿈`], story: story.id };
+}
+
 // 결과: { ask: true }이면 어느 작품인지 알 수 없어 아무것도 하지 않은 것이다
 export function apply(raw, now = Date.now()) {
+  const blocks = parse(raw);
+  if (blocks.some(b => b.type === '순서')) return arrange(blocks);
   const pick = pickStory(raw);
   if (pick.ask) return { ask: true };
   const key = hash(raw), log = [];

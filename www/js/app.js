@@ -402,8 +402,10 @@ function sharedSheet(text, after) {
 const takeInbox = () => {
   const { text } = D.inbox();
   clearTimeout(inTimer);
-  if (I.parse(text).some(x => x.type) && !I.pickStory(text).ask) {
+  const blocks = I.parse(text);
+  if (blocks.some(x => x.type === '순서') || blocks.some(x => x.type) && !I.pickStory(text).ask) {
     const r = I.apply(text);
+    if (r.error) return toast(r.error);
     D.ls.set('inboxDone', D.inbox().id + D.inbox().time);
     D.ls.set('inboxLog', [...r.log.map(t => ({ t, at: Date.now() })), ...(D.ls.get('inboxLog') || [])].slice(0, 30));
     toast(`받은함에서 ${r.log.length}건을 넣었습니다.`);
@@ -435,6 +437,7 @@ async function autoInbox() {
   if (D.ls.get('inboxDone') !== mark) {
     editor?.flush();
     const r = I.apply(b.text);
+    if (r.error) { if (!document.querySelector('dialog')) toast(r.error, '열기', inboxSheet); return; }
     D.copyNow();
     if (r.ask) { if (!document.querySelector('dialog')) toast('받은함의 내용을 어느 작품에 넣을지 골라 주세요.', '열기', inboxSheet); return; }
     D.ls.set('inboxDone', mark);
