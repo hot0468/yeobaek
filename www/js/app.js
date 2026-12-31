@@ -87,7 +87,7 @@ function sheet(title, body, onclose) {
 
 function applyPrefs() {
   const r = document.documentElement;
-  r.style.setProperty('--write', FONTS[prefs.font] + ', serif');
+  r.style.setProperty('--write', 'var(--ellipsis), ' + FONTS[prefs.font] + ', serif');
   r.style.setProperty('--size', prefs.size + 'px');
   r.style.setProperty('--line', prefs.line);
   r.style.setProperty('--width', prefs.width + 'px');

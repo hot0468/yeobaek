@@ -1,5 +1,8 @@
+/* 말줄임표만 가운데 높이에 그리는 전용 글꼴. 원문(U+2026, U+22EF)은 바꾸지 않는다.
+   1000 UPM, 3개의 원형 점(중심 y=330, 지름 98); 오프라인에서도 쓰도록 내장한다. */
+@font-face{font-family:"Yeobaek Centered Ellipsis";src:url(data:font/woff;base64,d09GRgABAAAAAAL0AAoAAAAAA9wAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABZAAAADgAAABgaAHrB2NtYXAAAAGkAAAAMwAAADwlyh25Z2x5ZgAAAeAAAAA4AAAAbAIzQnFoZWFkAAAA9AAAADYAAAA2MbUHymhoZWEAAAEsAAAAHgAAACQHWgPoaG10eAAAAZwAAAAGAAAABgReAABsb2NhAAAB2AAAAAYAAAAGADYAAG1heHAAAAFMAAAAFwAAACAABgAmbmFtZQAAAhgAAADJAAABdGT5MfFwb3N0AAAC5AAAAA8AAAAmAK8AAAABAAAAAQAAPveHo18PPPUAAwPoAAAAAOdbYisAAAAA51tiKwB2ARkDcgF7AAAAAwACAAAAAAAAeJxjYGRgYC743wEkXzCUMZQxFzEARVAAIwBvgwRKAAB4nGNgZGBgYGJQYWBmYACz0AAABGAALQB4nGNgZn7BOIGBlYGFgQBogFAOML49EDAwKKgpvWcu+N/BwMBcwFABk2P8wrQHSCkwMAAAU8gJVAPoAAAAdgAAeJxjYGBgYmBgYAZiESDJCKZZGDSANBuQZmRgUlBTev//PwMDhL5/+64QWBUQAACocAm/AAAAAAAANgAAeJxjYGYoY5RkLmKsZuBmEGdQZmAQNlFTVmITFREzNjJTxcG+ISYtLQbCjL5YWF4QGgMDANM9DOB4nF2OTQrCMBCFv9qqiOJScGUuYKkeQBfSjUsXgsuIQYqllUZ3nsADeCaP5aRGqJ2QNy/vBwKMeBHgJmBao5sOfXl9ecgM5XnUyHQZsva8V2dCgmggypKt5x3GPDwPWfH0PGpkukx4e95zmYMpj9pc1MYUN1OZk0rzPLvazO7M+Z7ryvs/++fOvb03lc3KQi3ihAOGkiNa9kV+uJFdcBOs5J5EScnlZFyxgpad6GfuomnJ/Pfb7XZ33mrv66TzSukpFsQkH1GCPksAAAB4nGNgYsAPQPKrAQElALAA) format("woff");font-weight:400;font-style:normal;unicode-range:U+2026,U+22EF;font-display:swap}
 /* 색은 메모와 작은 표시에만 쓴다. 나머지는 종이와 글자뿐이다 */
-:root{color-scheme:light dark;--bg:light-dark(#fff,#17181a);--ink:light-dark(#2e3033,#d9dadc);--dim:light-dark(#6f7378,#94989e);--rule:light-dark(#ececee,#2b2d30);--field:light-dark(#f6f6f7,#212326);--warn:light-dark(#a8324a,#f0899b);--c:#26407c;--on:#fff;--serif:"Gowun Batang",serif;--ui:"IBM Plex Sans KR",sans-serif}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17181a);--ink:light-dark(#2e3033,#d9dadc);--dim:light-dark(#6f7378,#94989e);--rule:light-dark(#ececee,#2b2d30);--field:light-dark(#f6f6f7,#212326);--warn:light-dark(#a8324a,#f0899b);--c:#26407c;--on:#fff;--ellipsis:"Yeobaek Centered Ellipsis";--serif:var(--ellipsis),"Gowun Batang",serif;--ui:var(--ellipsis),"IBM Plex Sans KR",sans-serif}
 :root[data-theme=light],:root[data-mode=light]{color-scheme:light}
 :root[data-theme=dark],:root[data-mode=dark]{color-scheme:dark}
 :root[data-mode=light]{color-scheme:light}
@@ -100,7 +103,7 @@ mark.plain{background:none}mark.hit{background:light-dark(#ffe9a8,#6b5313)}mark.
 .marks{display:flex;justify-content:center;gap:4px}.bar .marks button{font:400 21px/1 var(--serif);min-width:50px;padding:0 8px;color:var(--ink)}
 @media(max-width:699px){.bar{flex-wrap:wrap}.marks{display:none;flex-basis:100%;gap:22px}.write:has(.w-text:focus) .marks{display:flex}}
 @media(min-width:700px){.marks{margin-right:18px}}
-.bar .marks button:nth-child(-n+2){padding-top:9px}.bar .marks button:nth-child(3){padding-bottom:12px}
+.bar .marks button:nth-child(-n+2){padding-top:9px}
 .count{min-width:56px;text-align:right;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .side,.margin{display:none}
 .memo{padding:2px 0 2px 14px;border-left:2px solid light-dark(color-mix(in oklab,var(--c) 55%,#fff),color-mix(in oklab,var(--c) 70%,#fff));background:var(--bg)}
