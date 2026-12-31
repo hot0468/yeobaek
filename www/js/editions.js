@@ -22,6 +22,6 @@ export function newSet(s, title, copy) {
 export function newVersion(s, ver, { copyText, copySet }) {
   const now = Date.now(), id = S.uid();
   S.put({ id, type: 'story', title: s.title, color: s.color, root: root(s), ver, cards: copySet ? newSet(s, `${ver} 설정`, true) : cardsOf(s), created: now, touched: now });
-  if (copyText) for (const c of S.list('chapter', s.id)) S.put({ ...c, id: S.uid(), storyId: id, memos: c.memos.map(m => ({ ...m })) }, 'local', true);
+  if (copyText) for (const c of S.list('chapter', s.id)) S.put({ ...c, id: S.uid(), storyId: id, origin: S.originOf(c), memos: c.memos.map(m => ({ ...m })) }, 'local', true);
   return id;
 }

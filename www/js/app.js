@@ -135,13 +135,54 @@ D.onStatus(({ status, note }) => {
 let syncTimer;
 const soon = () => { clearTimeout(syncTimer); syncTimer = setTimeout(() => { editor?.flush(); D.sync(); }, 4000); };
 
+/* 글 출처와 전체 글자 수: 검색/책장 필터와 상관없이 저장된 모든 본문을 센다. */
+const ORIGINS = [['ai', 'AI가 넣은 글'], ['manual', '직접 쓴 글'], ['unknown', '미분류']];
+function originOptions(value) {
+  return ORIGINS.map(([key, label]) => h('option', { value: key, selected: key === value }, label));
+}
+function writingSummary(refresh) {
+  const n = S.writingStats();
+  return [
+    h('div', { className: 'origin-head' }, h('div', {}, h('small', {}, '전체 글자 수'), h('strong', {}, num(n.total), h('small', {}, '자'))), btn('출처 관리', () => originSheet(refresh), 'text')),
+    h('div', { className: 'origin-counts' }, ORIGINS.map(([key, label]) => h('div', {}, h('small', {}, label), h('strong', {}, num(n[key]), h('small', {}, '자')))))
+  ];
+}
+function originSheet(refresh) {
+  const stories = S.list('story').filter(s => s.id !== 'guide' && s.root !== 'guide' && S.list('chapter', s.id).length);
+  if (!stories.length) return toast('아직 분류할 글이 없습니다.');
+  let id = stories[0].id, unknownOnly = false;
+  const pick = h('select', { 'aria-label': '출처를 관리할 작품', onchange: e => { id = e.target.value; draw(); } }, stories.map(s => h('option', { value: s.id, selected: s.id === id }, V.titleOf(s))));
+  const only = h('label', { className: 'check' }, h('input', { type: 'checkbox', onchange: e => { unknownOnly = e.target.checked; draw(); } }), '미분류만 보기');
+  const out = h('div', { className: 'stack' });
+  const apply = (chapters, origin) => {
+    chapters.forEach(c => S.setOrigin(c.id, origin));
+    soon(); refresh(); draw();
+  };
+  function draw() {
+    const chapters = S.list('chapter', id), un = chapters.filter(c => S.originOf(c) === 'unknown');
+    const shown = unknownOnly ? un : chapters;
+    out.replaceChildren(
+      un.length ? h('div', { className: 'origin-bulk' }, h('p', { className: 'hint' }, `미분류 ${num(un.length)}편 한꺼번에 분류`),
+        h('div', { className: 'row' }, btn('AI가 넣은 글로', () => apply(un, 'ai')), btn('직접 쓴 글로', () => apply(un, 'manual')))) : '',
+      shown.length ? h('div', { className: 'origin-list' }, shown.map(c => h('label', { className: 'origin-entry' },
+        h('span', {}, c.title || '제목 없음', h('small', {}, num(count(c.text)) + '자')),
+        h('select', { 'aria-label': (c.title || '제목 없음') + ' 출처', onchange: e => apply([c], e.target.value) }, originOptions(S.originOf(c)))))) : h('p', { className: 'hint' }, '해당하는 글이 없습니다.'));
+  }
+  draw();
+  sheet('글 출처 관리', h('div', { className: 'stack' },
+    h('p', { className: 'hint' }, '한 편씩 처음 넣은 출처로 집계합니다. 나중에 고친 글도 최초 출처에 포함되며, 직접 바꿀 수 있습니다. 예전 일반 글은 출처가 확인되지 않아 미분류로 둡니다.'),
+    pick, only, out));
+}
+
 /* 첫 화면: 쌓아 둔 책. 많이 쓸수록 책이 두꺼워진다 */
 function home() {
   const shelf = { kind: 'all', sort: 'new', ...D.ls.get('shelf') };
   const pick = p => { Object.assign(shelf, p); D.ls.set('shelf', shelf); draw(); };
   const find = h('input', { type: 'search', id: 'find', placeholder: '제목, 본문, 메모 찾기', 'aria-label': '찾을 말', hidden: true, oninput: draw });
   const out = h('div', { className: 'out' });
+  const summary = h('section', { className: 'origin-summary', 'aria-label': '전체 글자 수' });
   function draw() {
+    summary.replaceChildren(...writingSummary(draw));
     const q = find.value.trim();
     if (q) return out.replaceChildren(results(q));
     const met = new Set(), every = S.list('story').filter(s => !met.has(V.root(s)) && met.add(V.root(s))), many = every.length > 3, singles = every.filter(isSingle).length;
@@ -164,7 +205,7 @@ function home() {
   app.replaceChildren(h('main', { className: 'page home' },
     h('header', { className: 'top' }, chip(), h('span', { className: 'sp' }), ibtn('find', '찾기', () => { find.hidden = !find.hidden; find.hidden ? (find.value = '', draw()) : find.focus(); }), ibtn('inbox', '받은함', inboxSheet, D.inbox()?.text ? 'new' : ''), darkBtn(), ibtn('bin', '휴지통', trashSheet), ibtn('gear', '환경', envSheet)),
     h('h1', {}, '여백'),
-    N.isApp && updateBar(), find, out,
+    N.isApp && updateBar(), summary, find, out,
     h('div', { className: 'row foot' }, btn('새 작품', () => storySheet(), 'main'))));
 }
 function results(q) {
@@ -280,7 +321,7 @@ function storySheet(s) {
   const form = h('form', { onsubmit: e => {
     e.preventDefault();
     const doc = S.put({ id: S.uid(), type: 'story', created: Date.now(), touched: Date.now(), ...s, title: title.value.trim(), color, ...(s ? {} : { single }) });
-    const c = isSingle(doc) ? S.list('chapter', doc.id)[0] : !s && single && S.put({ id: S.uid(), type: 'chapter', storyId: doc.id, title: doc.title, text: '', memos: [], created: Date.now(), order: 1 });
+    const c = isSingle(doc) ? S.list('chapter', doc.id)[0] : !s && single && S.put({ id: S.uid(), type: 'chapter', storyId: doc.id, title: doc.title, text: '', memos: [], origin: 'manual', created: Date.now(), order: 1 });
     if (s && c && c.title !== doc.title) S.put({ ...c, title: doc.title }, 'local', true);
     if (s) V.family(doc).forEach(x => x.id !== doc.id && (x.title !== doc.title || x.color !== color) && S.put({ ...x, title: doc.title, color }));
     d.close(); soon();
@@ -322,7 +363,7 @@ function story(id, tab) {
     tab === 'k' && h('div', { className: 'view' }, h('button', { type: 'button', className: 'text ver', title: '설정 버전 바꾸기', onclick: () => setList(s) }, V.sets(s).length > 1 ? V.setName(s) : '설정 버전', icon('down'))),
     body,
     tab !== 'k' && h('div', { className: 'row foot' }, btn('새 글', () => {
-      const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
+      const c = S.put({ id: S.uid(), type: 'chapter', storyId: id, title: '', text: '', memos: [], origin: 'manual', created: Date.now(), order: (ch.at(-1)?.order || 0) + 1 });
       go('c-' + c.id);
     }, 'main')),
     tab === 'k' && h('div', { className: 'row foot' }, btn('붙여넣어 가져오기', () => importSheet(id, 'card'), 'main'))));
@@ -339,7 +380,8 @@ async function readFiles(multiple) {
 const filesToStory = async id => { const f = await readFiles(true); if (f.length) importSheet(id, 'chapter', '', null, f); };
 /* ChatGPT 같은 곳에서 정리한 내용을 나눠 담는다 */
 function importSheet(storyId, type, given = '', after, files) {
-  let items = [], picked = false, cut = true;
+  let items = [], picked = false, cut = true, origin = 'unknown';
+  const source = h('label', { className: 'import-origin' }, '글 출처', h('select', { 'aria-label': '가져올 글 출처', onchange: e => { origin = e.target.value; } }, originOptions(origin)));
   const src = h('textarea', { id: 'imp-src', rows: 6, value: given, placeholder: '정리한 내용을 여기에 붙여 넣으세요', 'aria-label': '가져올 내용', oninput: read });
   const out = h('div', { className: 'imports' }), done = h('div', { className: 'row foot' });
   const tabs = h('fieldset', { className: 'seg' }, h('legend', {}, '넣을 곳'), [['card', '설정'], ['chapter', '글']].map(([v, t]) =>
@@ -349,6 +391,7 @@ function importSheet(storyId, type, given = '', after, files) {
   function read() {
     if (!picked && given && src.value) { type = looksLikeSettings(src.value) ? 'card' : 'chapter'; tabs.querySelector(`[value=${type}]`).checked = true; }
     items = files ? files.flatMap(f => cut && F.split(f.text) || [f]).map(x => ({ ...x, on: !x.skip })) : src.value.trim() ? (type === 'card' ? toCards : toChapters)(src.value).map(x => ({ ...x, on: true })) : [];
+    source.hidden = type !== 'chapter';
     out.replaceChildren(...items.map(row));
     total();
   }
@@ -374,7 +417,7 @@ function importSheet(storyId, type, given = '', after, files) {
     for (const it of items.filter(x => x.on)) {
       const old = same(it);
       if (old) { undo.push(old); S.put({ ...old, text: (old.text.trimEnd() + '\n\n' + it.text).trim() }); continue; }
-      const doc = { id: S.uid(), type, storyId: home(), title: it.title.trim(), text: it.text, created: Date.now(), order: order++, ...(type === 'card' ? { kind: it.kind } : { memos: [] }) };
+      const doc = { id: S.uid(), type, storyId: home(), title: it.title.trim(), text: it.text, created: Date.now(), order: order++, ...(type === 'card' ? { kind: it.kind } : { memos: [], origin }) };
       S.put(doc);
       undo.push({ ...doc, deleted: true });
     }
@@ -384,7 +427,7 @@ function importSheet(storyId, type, given = '', after, files) {
     toast(`${type === 'card' ? '설정' : '글'} ${undo.length}개를 넣었습니다.`, '되돌리기', () => { undo.forEach(x => S.put(x)); soon(); route(); });
   }
   const cutter = files?.some(f => F.split(f.text)) && h('label', { className: 'check' }, h('input', { type: 'checkbox', id: 'imp-cut', checked: true, onchange: e => { cut = e.target.checked; read(); } }), "'1화', '2장' 같은 제목 줄에서 나누기");
-  const d = sheet(files ? '텍스트 파일 가져오기' : '붙여넣어 가져오기', h('div', { className: 'stack' }, files ? cutter || '' : [src, tabs], out, done));
+  const d = sheet(files ? '텍스트 파일 가져오기' : '붙여넣어 가져오기', h('div', { className: 'stack' }, files ? cutter || '' : [src, tabs], source, out, done));
   read();
   if (!given && !files) src.focus();
 }
@@ -600,7 +643,7 @@ function history(ref, after) {
         s.close();
         const c = S.get(ref);
         snapshot({ ...c, updated: Date.now() }, '되돌리기 전');
-        S.put({ ...c, text: v.text, ...(c.memos ? { memos: moveMemos(c.memos, c.text, v.text, v.text.length).map(m => { const o = m.start == null && v.memos?.find(x => x.id === m.id && x.start != null); return o ? { ...m, start: o.start, end: o.end, quote: o.quote } : m; }) } : {}) }, 'inbox');
+        S.put({ ...c, text: v.text, ...(c.memos ? { memos: moveMemos(c.memos, c.text, v.text, v.text.length).map(m => { const o = m.start == null && v.memos?.find(x => x.id === m.id && x.start != null); return o ? { ...m, start: o.start, end: o.end, quote: o.quote } : m; }) } : {}) }, 'inbox', false, false);
         soon(); after?.();
         toast('되돌렸습니다. 되돌리기 전 글도 이전 글에 있습니다.');
       }, 'main', { disabled: v.text === now.text }), btn('이 글 복사', () => copy(v.text))));

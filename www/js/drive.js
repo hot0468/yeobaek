@@ -131,9 +131,11 @@ export function reconcile(L, R) {
   if (L.title === R.title && L.text === R.text) {
     if (L.type === 'card') return { keep: L };
     const ids = new Set(L.memos.map(m => m.id));
-    return { keep: { ...L, memos: [...L.memos, ...R.memos.filter(m => !ids.has(m.id))] } };
+    // 출처만 바꾼 기기와 본문/메모를 고친 기기가 만났을 때도 최신 분류를 보존한다.
+    const source = (R.originAt || 0) > (L.originAt || 0) || L.origin == null && R.origin != null ? R : L;
+    return { keep: { ...L, ...(source.origin != null ? { origin: source.origin, originAt: source.originAt } : {}), memos: [...L.memos, ...R.memos.filter(m => !ids.has(m.id))] } };
   }
-  return { keep: L, copy: { ...R, id: S.uid(), order: R.order + 0.001, title: (R.title || '제목 없음') + ' (다른 기기에서 쓴 사본)' } };
+  return { keep: L, copy: { ...R, ...(R.type === 'chapter' ? { origin: S.originOf(R) } : {}), id: S.uid(), order: R.order + 0.001, title: (R.title || '제목 없음') + ' (다른 기기에서 쓴 사본)' } };
 }
 
 async function pool(items, fn) {
